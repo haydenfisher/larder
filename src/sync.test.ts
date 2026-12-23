@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, diff, enqueue, validOps, type Queued } from './sync.ts'
+import { refill,  apply, diff, enqueue, validOps, type Queued } from './sync.ts'
 import { seed } from './data.ts'
 
 test('a change on one phone reproduces on the other', () => {
@@ -24,4 +24,10 @@ test('the queue keeps the latest change per record', () => {
 test('rejects malformed changes', () => {
   assert.ok(validOps([{ c: 'list', id: 'a', v: { id: 'a' } }]))
   for (const bad of [{}, [{ c: 'nope', id: 'a', v: null }], [{ c: 'list', id: 'a', v: { id: 'b' } }], [{ c: 'list', id: '', v: null }]]) assert.ok(!validOps(bad))
+})
+test('a full download drops what was deleted elsewhere but keeps unsent changes', () => {
+  const none: Parameters<typeof refill>[0] = { recipes: [], list: [], plan: [], stock: [], foods: [] }, item = (id: string) => ({ c: 'list' as const, id, v: { id, name: id } })
+  const after = refill(none, [item('kept')], [item('typed-offline')]) // 'deleted' was on this phone and is in neither
+  assert.deepEqual(after.list.map(i => i.id).sort(), ['kept', 'typed-offline'])
+  assert.deepEqual(refill(none, [item('a')], [{ c: 'list', id: 'a', v: null }]).list, [])
 })

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { aisleFor, daysUntil, key, missing, parseIngredient, placeFor, PLACES, uid, type Level, type Stock } from './lib.ts'
-import { addItems, addSamples, demo, logout, reset, set, setLevels, unsent, useNet, useStore } from './store.ts'
+import { addItems, addSamples, backupFile, demo, logout, reset, restore, say, set, setLevels, unsent, useNet, useStore } from './store.ts'
 import { Icon, Pick, Sheet } from './ui.tsx'
 
 export const LEVELS: [Level, string][] = [['plenty', 'Plenty'], ['low', 'Low'], ['out', 'Out']]
@@ -31,7 +31,7 @@ export function Kitchen() {
     {menu && <Sheet title={demo ? 'Preview options' : 'Two Spoons'} onClose={() => setMenu(false)}>{demo
       ? <><p>This preview keeps its data in this browser only.</p><div className="acts"><button className="btn" onClick={() => { reset(); setMenu(false) }}>Restore samples</button><button className="btn quiet danger" onClick={() => { reset(true); setMenu(false) }}>Start empty</button></div></>
       : <><p>{net === 'live' && !unsent() ? 'Everything is shared.' : unsent() ? `${unsent()} ${unsent() === 1 ? 'change is' : 'changes are'} waiting to be shared.` : 'Offline. Showing what was last saved here.'}</p>
-        <div className="acts"><button className="btn quiet" onClick={() => { addSamples(); setMenu(false) }}>Add sample recipes</button><button className="btn quiet danger" disabled={unsent() > 0} onClick={() => { void logout(); setMenu(false) }}>Sign out</button></div></>}</Sheet>}
+        <div className="acts"><button className="btn quiet" onClick={() => { addSamples(); setMenu(false) }}>Add sample recipes</button><button className="btn quiet danger" disabled={unsent() > 0} onClick={() => { void logout(); setMenu(false) }}>Sign out</button></div></>}<Backup done={() => setMenu(false)} /></Sheet>}
   </>
 }
 
@@ -54,4 +54,16 @@ function EditStock({ s, close }: { s: Stock; close: () => void }) {
     <div className="acts"><button className="btn">Save</button>{s.id && <>{!list.some(i => !i.done && key(i.name) === key(s.name)) && <button type="button" className="btn quiet" onClick={() => { addItems([{ name: s.name, amounts: [] }]); close() }}>Add to list</button>}
       <button type="button" className="btn quiet danger" onClick={() => { set({ stock: stock.filter(x => x.id !== s.id) }, `${s.name} removed`); close() }}>Remove</button></>}</div>
   </form></Sheet>
+}
+
+function Backup({ done }: { done: () => void }) {
+  const save = async () => {
+    const f = backupFile()
+    if (navigator.maxTouchPoints > 0 && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }) } catch { return } }
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60_000) }
+    done(); say('Backup saved')
+  }
+  return <div><h3>Backup</h3><p>Saves your recipes, lists, plan and kitchen to one file.</p>
+    <div className="acts"><button className="btn quiet" onClick={() => void save()}>Save a backup</button>
+      <label className="btn quiet file">Restore<input type="file" accept=".json,application/json" onChange={e => { const f = e.target.files?.[0]; if (f) { void restore(f); done() } }} /></label></div></div>
 }

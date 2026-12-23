@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react'
 import { addToList, aisleOf, findStock, foodId, isFood, placeFor, uid, upsertFood, type Amount, type Level } from './lib.ts'
 import { RECIPES, seed, type State } from './data.ts'
-import { apply, diff, enqueue, type Op, type Queued } from './sync.ts'
+import { apply, COLLECTIONS, diff, enqueue, refill, validOps, type Op, type Queued } from './sync.ts'
 
 // Changes show at once and are saved on the phone. In the shared app they also queue until the server confirms them.
 export const demo = __DEMO__
-const KEY = demo ? 'larder-v1' : 'two-spoons-v1', QUEUE = 'two-spoons-queue', SINCE = 'two-spoons-since-2'
+const KEY = demo ? 'larder-v1' : 'two-spoons-v1', QUEUE = 'two-spoons-queue', SINCE = 'two-spoons-since-3'
 const read = <T,>(k: string, or: () => T): T => { try { return JSON.parse(localStorage.getItem(k)!) ?? or() } catch { return or() } }
 const write = (k: string, v: unknown) => localStorage.setItem(k, JSON.stringify(v))
 const empty = (): State => ({ recipes: [], list: [], plan: [], stock: [], foods: [] })
@@ -57,7 +57,7 @@ function flush() {
 function receive(e: MessageEvent) {
   if (e.data === 'pong') { clearTimeout(pong); return }
   const m = JSON.parse(e.data) as { t: string; ops?: Op[]; ks?: string[]; seq?: number; fresh?: boolean }
-  if (m.fresh) state = apply(empty(), queue())
+  if (m.fresh) { write('two-spoons-before', state); state = refill(empty(), [], queue()) } // keeps the replaced copy, just in case
   if (m.t === 'ops') {
     const mine = queue() // a record with an unsent change here keeps that change
     state = apply(state, m.ops!.filter(o => !mine.some(q => q.c === o.c && q.id === o.id))); save()
@@ -80,17 +80,27 @@ export async function connect() {
     if (r.status === 401) return setNet('login')
     if (r.status === 503) return setNet('setup')
     if (!r.ok) throw 0
-    scanner = (await r.json()).reader ?? scanner
+    const me = await r.json() as { reader?: string; build?: string }
+    scanner = me.reader ?? scanner; newest = me.build ?? newest; update()
     const s = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/sync`)
     ready = false
-    s.onopen = () => s.send(JSON.stringify({ t: 'hello', since: read(SINCE, () => 0) }))
+    s.onopen = () => s.send(JSON.stringify({ t: 'hello', since: read(SINCE, () => 0), cs: COLLECTIONS }))
     s.onmessage = e => { if (s === ws) receive(e) }
     s.onclose = () => { if (s !== ws) return; ws = undefined; ready = false; if (net !== 'login') { setNet('offline'); retry() } }
   } catch { setNet('offline'); retry() } finally { busy = false }
 }
+/** Move an open app to the newest version, but never while someone is typing or cooking. */
+const build = document.querySelector<HTMLScriptElement>('script[type=module][src*="index-"]')?.src.split('/').pop()
+let newest = build
+function update() {
+  if (!build || !newest || newest === build || sessionStorage.getItem('tried') === newest) return
+  if (document.querySelector('dialog[open]') || /^#\/(edit|cook)/.test(location.hash) || (document.activeElement as HTMLInputElement | null)?.value) return
+  sessionStorage.setItem('tried', newest); location.reload()
+}
 /** Phones often leave a dead connection open after sleeping, so check it answers. */
 function check() {
   if (document.visibilityState !== 'visible') return
+  update()
   if (ws?.readyState === WebSocket.OPEN) {
     const s = ws; clearTimeout(pong); s.send('ping')
     pong = window.setTimeout(() => { if (s === ws) { ws = undefined; ready = false; s.close(); setNet('offline'); wait = 1000; void connect() } }, 5000)
@@ -176,3 +186,13 @@ function beep() {
 setInterval(() => {
   if (timers.some(t => !t.rang && t.end <= Date.now())) { beep(); setTimers(timers.map(t => t.end <= Date.now() ? { ...t, rang: true } : t)) }
 }, 500)
+
+// ---- backup file ----
+export const backupFile = () => new File([JSON.stringify({ app: 'two-spoons', saved: new Date().toISOString(), ...state }, null, 1)], `two-spoons-${new Date().toISOString().slice(0, 10)}.json`, { type: 'application/json' })
+/** Put back everything in a backup. Things added since are kept. */
+export async function restore(file: File) {
+  const d = await file.text().then(JSON.parse).catch(() => null)
+  const ops = d?.app === 'two-spoons' ? COLLECTIONS.flatMap(c => (Array.isArray(d[c]) ? d[c] : []).map((v: { id: string }) => ({ c, id: v?.id, v }))) : []
+  if (!ops.length || !ops.every(o => validOps([o]))) return say("That isn't a Two Spoons backup")
+  set(apply(state, ops), 'Backup restored')
+}

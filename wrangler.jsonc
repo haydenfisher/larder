@@ -3,7 +3,7 @@
   "name": "two-spoons",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./dist", "run_worker_first": ["/api/*"] },
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "durable_objects": { "bindings": [{ "name": "HOUSEHOLD", "class_name": "Household" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Household"] }],
   "ai": { "binding": "AI" },

@@ -30,7 +30,7 @@ function App() {
   return <div className={cook ? 'app full' : 'app'}>
     <div className="view">{cook ? <Cook key={id} id={id} servings={+n} /> : page === 'recipe' ? <RecipePage key={route} id={id} servings={+n} /> : page === 'edit' ? <EditRecipe key={id} id={id} />
       : page === 'recipes' ? <Recipes /> : page === 'plan' ? <Plan /> : page === 'kitchen' ? <Kitchen /> : <Shop />}</div>
-    {!cook && <div className="foot">{!demo && net === 'offline' && <p className="net" role="status">Offline. Changes are saved here and shared later.</p>}<Timers /><nav className="tabs" aria-label="Main">{TABS.map(([to, t, ic]) => <a key={to} href={`#/${to}`} aria-current={tab === to ? 'page' : undefined}><Icon n={ic} />{t}{to === 'list' && left > 0 && <em aria-label={`${left} items`}>{left}</em>}</a>)}</nav></div>}
+    {!cook && <div className="foot">{demo && <p className="net">Preview with sample data. This copy does not sync.</p>}{!demo && net === 'offline' && <p className="net" role="status">Offline. Changes are saved here and shared later.</p>}<Timers /><nav className="tabs" aria-label="Main">{TABS.map(([to, t, ic]) => <a key={to} href={`#/${to}`} aria-current={tab === to ? 'page' : undefined}><Icon n={ic} />{t}{to === 'list' && left > 0 && <em aria-label={`${left} items`}>{left}</em>}</a>)}</nav></div>}
     {toast && <div className="toast" role="status" key={toast.n}><span>{toast.msg}</span>{toast.undo && <button onClick={toast.undo}>Undo</button>}</div>}
   </div>
 }

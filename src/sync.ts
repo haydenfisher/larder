@@ -31,6 +31,9 @@ export function apply(s: State, ops: Op[]): State {
   return out as unknown as State
 }
 
+/** A full download replaces what is here, except changes not yet sent: anything else missing was deleted elsewhere. */
+export const refill = (empty: State, ops: Op[], unsent: Op[]) => apply(apply(empty, unsent), ops.filter(o => !unsent.some(q => q.c === o.c && q.id === o.id)))
+
 /** Keep only the latest unsent change for each record. */
 export const enqueue = (queue: Queued[], add: Queued[]) =>
   [...queue.filter(q => !add.some(a => a.c === q.c && a.id === q.id)), ...add]

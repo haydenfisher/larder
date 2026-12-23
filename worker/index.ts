@@ -3,7 +3,7 @@ import { validOps } from '../src/sync.ts'
 import { ImportError, readFree, readRecipe, type Photo } from './claude.ts'
 import { fromHtml, pageText } from './recipe.ts'
 
-type Env = { HOUSEHOLD: DurableObjectNamespace<Household>; HOUSEHOLD_CODE?: string; ANTHROPIC_API_KEY?: string; SCAN_MODEL: string; AI: Ai }
+type Env = { HOUSEHOLD: DurableObjectNamespace<Household>; HOUSEHOLD_CODE?: string; ANTHROPIC_API_KEY?: string; SCAN_MODEL: string; AI: Ai; ASSETS: Fetcher }
 const YEAR = 31_536_000, IMPORTS_PER_DAY = 40, MAX_PAGE = 4_000_000, MAX_SCAN = 14_000_000
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
 const json = (body: unknown, status = 200, headers = {}) => Response.json(body, { status, headers: { 'cache-control': 'no-store', ...headers } })
@@ -34,7 +34,7 @@ export class Household extends DurableObject<Env> {
     if (path === '/api/login' && req.method === 'POST') return this.login(req, code)
     if (path === '/api/logout' && req.method === 'POST') return json({ ok: true }, 200, { 'set-cookie': this.cookie('', 0) })
     if (!await this.signedIn(req, code)) return json({ error: 'Sign in' }, 401)
-    if (path === '/api/me') return json({ ok: true, scan: true, reader: this.env.ANTHROPIC_API_KEY ? 'Claude' : 'Cloudflare' })
+    if (path === '/api/me') return json({ ok: true, build: await this.build(url.origin), scan: true, reader: this.env.ANTHROPIC_API_KEY ? 'Claude' : 'Cloudflare' })
     if (path === '/api/sync' && socket) {
       const pair = new WebSocketPair()
       this.ctx.acceptWebSocket(pair[1])
@@ -43,6 +43,12 @@ export class Household extends DurableObject<Env> {
     if (path === '/api/import/link' && req.method === 'POST') return this.importing(() => this.link(req, url.host))
     if (path === '/api/import/scan' && req.method === 'POST') return this.importing(() => this.scan(req))
     return json({ error: 'Not found' }, 404)
+  }
+
+  /** The current app's script name, so open apps can tell when they are out of date. */
+  async build(origin: string) {
+    const page = await this.env.ASSETS.fetch(origin + '/').then(r => r.text()).catch(() => '')
+    return /\/(index-[\w-]+\.js)"/.exec(page)?.[1]
   }
 
   // ---- login: one shared code, remembered on each phone for a year ----
@@ -77,15 +83,18 @@ export class Household extends DurableObject<Env> {
   // ---- syncing: the last change to a record wins; deletions are kept as empty records ----
   seq = () => this.sql.exec<{ s: number | null }>('SELECT max(seq) s FROM rec').one().s ?? 0
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
-    let m: { t?: string; since?: unknown; ops?: unknown; ks?: unknown }
+    let m: { t?: string; cs?: unknown; since?: unknown; ops?: unknown; ks?: unknown }
     try { m = JSON.parse(raw as string) } catch { return }
     if (m.t === 'hello') {
       const seq = this.seq()
       let since = Number(m.since) || 0
-      const fresh = since > seq // this phone knows a database that no longer exists
-      if (fresh) since = 0
+      const current = Array.isArray(m.cs) // apps from before 'foods' existed fail on it, so they are never sent it
+      ws.serializeAttachment({ current })
+      // Start again if this phone knows nothing, or knows a database that no longer exists. Old apps get everything, deletions included.
+      const fresh = current && (!since || since > seq)
+      if (fresh || !current) since = 0
       const ops = this.sql.exec<{ c: string; id: string; v: string | null }>('SELECT c, id, v FROM rec WHERE seq > ? ORDER BY n', since).toArray()
-        .filter(r => since || r.v !== null).map(r => ({ c: r.c, id: r.id, v: r.v && JSON.parse(r.v) }))
+        .filter(r => current ? since || r.v !== null : r.c !== 'foods').map(r => ({ c: r.c, id: r.id, v: r.v && JSON.parse(r.v) }))
       for (let i = 0; i < ops.length; i += 100) ws.send(JSON.stringify({ t: 'ops', ops: ops.slice(i, i + 100), fresh: fresh && !i }))
       ws.send(JSON.stringify({ t: 'ready', seq, fresh: fresh && !ops.length }))
     } else if (m.t === 'ops') {
@@ -99,8 +108,8 @@ export class Household extends DurableObject<Env> {
         }
       })
       ws.send(JSON.stringify({ t: 'ack', ks: m.ks, seq }))
-      const out = JSON.stringify({ t: 'ops', ops, seq })
-      for (const other of this.ctx.getWebSockets()) if (other !== ws) try { other.send(out) } catch { /* closing */ }
+      const out = JSON.stringify({ t: 'ops', ops, seq }), old = JSON.stringify({ t: 'ops', ops: ops.filter(o => o.c !== 'foods'), seq })
+      for (const other of this.ctx.getWebSockets()) if (other !== ws) try { other.send(other.deserializeAttachment()?.current ? out : old) } catch { /* closing */ }
     }
   }
   webSocketClose(ws: WebSocket) { try { ws.close() } catch { /* already closed */ } }
