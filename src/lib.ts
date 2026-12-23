@@ -69,6 +69,13 @@ export function parseIngredient(line: string): Ingredient {
   return { qty, unit, name: name.trim(), note: [...rest.map(x => x.trim()), aside?.[1]].filter(Boolean).join(', ') }
 }
 
+const SPOKEN = 'one two three four five six seven eight nine ten eleven twelve'.split(' ')
+/** Foods in a typed or dictated list: "we've got two tins of coconut milk and some eggs". */
+export const listed = (text: string) => [...new Set(text.split(/[\n,;.]+(?!\d)|\band\b/i).map(t => parseIngredient(t.trim()
+  .replace(/^(?:(?:we|i)(?:'ve|’ve| have)?(?: also)?(?: got| have)?|there(?:'s|’s| is| are)|also|then|um+|er+)\s+/i, '')
+  .replace(/^(?:some|a (?:few|couple of|bit of|lot of)|lots of|plenty of|half a|the)\s+/i, '').replace(/^an?\s+/i, '1 ')
+  .replace(/^[a-z]+(?=\s)/i, w => { const n = SPOKEN.indexOf(w.toLowerCase()); return n < 0 ? w : String(n + 1) })).name).filter(Boolean))]
+
 const PLURAL = new Set(['tin', 'clove', 'slice', 'sprig', 'pack', 'jar', 'cup', 'handful'])
 export function fmt({ qty, unit }: Amount): string {
   if (qty === null) return ''

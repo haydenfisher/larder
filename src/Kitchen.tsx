@@ -18,7 +18,7 @@ export function Kitchen() {
   return <>
     <header className="top">
       <div className="line"><h1>Kitchen</h1><span className="line"><button className="yellow pill" onClick={() => setEdit(blank())}><Icon n="plus" s={20} />Add food</button><button className="ico" aria-label="More options" onClick={() => setMenu(true)}><Icon n="more" /></button></span></div>
-      <div className="two quick"><button className="btn quiet" onClick={() => setLots(true)}>Stock from photos</button><a className="btn quiet" href="#/make">What can we make?</a></div>
+      <div className="two quick"><button className="btn quiet" onClick={() => setLots(true)}>Photos or dictate</button><a className="btn quiet" href="#/make">What can we make?</a></div>
       <div className="chips">{['All', ...PLACES].map(p => <button key={p} aria-pressed={p === place} onClick={() => setPlace(p)}>{p}</button>)}</div>
     </header>
     <main>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseIngredient as p, fmt, addToList, key, stepIngredients, stepTimers, scale, monday, addDays, aisleFor, clock, parseRecipeText, canMake, have, today, upsertFood, foodId, aisleOf } from './lib.ts'
+import { parseIngredient as p, fmt, addToList, key, listed, stepIngredients, stepTimers, scale, monday, addDays, aisleFor, clock, parseRecipeText, canMake, have, today, upsertFood, foodId, aisleOf } from './lib.ts'
 
 test('parses amounts, units and notes', () => {
   assert.deepEqual(p('200 g plain flour, sifted'), { qty: 200, unit: 'g', name: 'plain flour', note: 'sifted' })
@@ -85,4 +85,8 @@ test('suggests what can be made, using up food first', () => {
   assert.ok(have(stock, 'onion')); assert.ok(have(stock, 'sea salt')); assert.ok(have(stock, 'Salt and freshly ground pepper')); assert.ok(!have(stock, 'garlic')); assert.ok(!have([st('Coconut milk')], 'milk')); assert.ok(!have([st('Red wine')], 'white wine'))
   const got = canMake([r('Omelette', '4 eggs', '1 tbsp olive oil', 'salt'), r('Spinach eggs', '2 eggs', '100 g spinach', '1 onion', '50 g feta'), r('Beef stew', '1 kg beef', '3 carrots', '1 onion')], stock)
   assert.deepEqual(got.map(g => [g.r.title, g.need, g.uses.length]), [['Omelette', [], 0], ['Spinach eggs', ['feta'], 1]])
+})
+test('hears a dictated list', () => {
+  assert.deepEqual(listed("We've got two tins of coconut milk, some eggs and a jar of pesto. Then three onions\nbasmati rice, 1.5 kg flour"), ['coconut milk', 'eggs', 'pesto', 'onions', 'basmati rice', 'flour'])
+  assert.deepEqual(listed('Apples, iceberg lettuce, one'), ['Apples', 'iceberg lettuce', 'one'])
 })

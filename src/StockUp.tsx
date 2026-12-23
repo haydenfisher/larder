@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { aisleFor, findStock, isFood, parseIngredient, placeFor, PLACES, uid, type Stock } from './lib.ts'
+import { aisleFor, findStock, isFood, listed, placeFor, PLACES, uid, type Stock } from './lib.ts'
+import { Dictate } from './Dictate.tsx'
 import { Frame, Pages, upload } from './Photo.tsx'
 import { demo, readShelves, scannedBy, set, useStore } from './store.ts'
 import { Check, Sheet } from './ui.tsx'
@@ -11,11 +12,11 @@ const tidy = (n: string) => n[0].toUpperCase() + n.slice(1)
 export function StockUp({ close }: { close: () => void }) {
   const { stock, foods } = useStore()
   const [text, setText] = useState(''), [pages, setPages] = useState<string[]>([]), [todo, setTodo] = useState<File[]>([])
-  const [rows, setRows] = useState<Row[] | null>(null), [busy, setBusy] = useState(false), [err, setErr] = useState(''), live = useRef(true)
+  const [rows, setRows] = useState<Row[] | null>(null), [busy, setBusy] = useState(false), [err, setErr] = useState(''), live = useRef(true), box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
   const review = (found: { name: string; place?: string }[]) => setRows(found.map(f => ({ id: uid(), name: tidy(f.name), place: f.place ?? placeFor(aisleFor(f.name, foods)), on: findStock(stock, f.name)?.level !== 'plenty' })))
   const typed = () => {
-    const names = [...new Set(text.split(/[\n,;]+|\band\b/i).map(t => parseIngredient(t).name).filter(Boolean))]
+    const names = listed(text)
     if (names.length) review(names.map(name => ({ name })).filter(f => isFood(aisleFor(f.name, foods)))); else setErr('Type at least one food.')
   }
   const read = async () => {
@@ -49,7 +50,9 @@ export function StockUp({ close }: { close: () => void }) {
       <Pages pages={pages} set={setPages} busy={busy} add={f => { setErr(''); setTodo(f) }} />
       {pages.length > 0 && <button className="btn wide" disabled={busy} onClick={() => void read()}>{busy ? 'Reading, up to a minute…' : pages.length === 1 ? 'Read photo' : `Read ${pages.length} photos`}</button>}
       <p className="hint">Photos are sent to {scannedBy()} to be read, and the app does not keep them.</p></>}
-    {!pages.length && <form onSubmit={e => { e.preventDefault(); typed() }}><label className="field">Or type or dictate a list<textarea rows={3} value={text} onChange={e => setText(e.target.value)} placeholder="Rice, chopped tomatoes, eggs" /></label><button className="btn quiet wide">Check the list</button></form>}
+    {!pages.length && <form onSubmit={e => { e.preventDefault(); typed() }}><div><h3>By voice or typing</h3><p>Say or type what you have, such as "rice, chopped tomatoes and eggs".</p></div>
+      <Dictate text={text} set={setText} box={box} />
+      <label className="field">Your list<textarea ref={box} rows={3} value={text} onChange={e => setText(e.target.value)} placeholder="Rice, chopped tomatoes, eggs" /></label><button className="btn quiet wide" disabled={!text.trim()}>Check the list</button></form>}
     {err && <p className="err" role="alert">{err}</p>}
   </Sheet>
 }

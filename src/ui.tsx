@@ -10,7 +10,7 @@ const PATHS: Record<string, string> = {
   more: 'M5 12h.01M12 12h.01M19 12h.01', heart: 'M12 20S4 15 4 9.200A4.200 4.200 0 0112 7.500 4.200 4.200 0 0120 9.200C20 15 12 20 12 20z',
   clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4.500l3 1.500', people: 'M9 11a3 3 0 100-6 3 3 0 000 6zM3.500 19c0-3 2.500-5 5.500-5s5.500 2 5.500 5M16 5.500a3 3 0 010 5.500M17.500 14.500c2 .7 3 2.300 3 4.500',
   link: 'M10 14a4 4 0 005.700 0l3-3A4 4 0 0013 5.300l-1 1M14 10a4 4 0 00-5.700 0l-3 3A4 4 0 0011 18.700l1-1', camera: 'M4 8h4l1.500-2.500h5L16 8h4v11H4zM12 10a3.200 3.200 0 100 6.400 3.200 3.200 0 000-6.400z',
-  star: 'M12 4l2.400 5.200 5.600.7-4.100 3.900 1.100 5.600-5-2.800-5 2.800 1.100-5.600L4 9.900l5.600-.7z', pen: 'M5 19l1-4L16 5l3 3L9 18z', search: 'M11 5a6 6 0 100 12 6 6 0 000-12zM15.500 15.500L20 20',
+  mic: 'M12 3.500a3 3 0 00-3 3V11a3 3 0 006 0V6.500a3 3 0 00-3-3zM5.500 11a6.500 6.500 0 0013 0M12 17.500V21', star: 'M12 4l2.400 5.200 5.600.7-4.100 3.900 1.100 5.600-5-2.800-5 2.800 1.100-5.600L4 9.900l5.600-.7z', pen: 'M5 19l1-4L16 5l3 3L9 18z', search: 'M11 5a6 6 0 100 12 6 6 0 000-12zM15.500 15.500L20 20',
 }
 export const Icon = ({ n, s = 24, fill }: { n: string; s?: number; fill?: boolean }) =>
   <svg width={s} height={s} viewBox="0 0 24 24" fill={fill ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={n === 'more' ? 3.2 : 2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]} /></svg>
