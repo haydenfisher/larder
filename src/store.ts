@@ -93,9 +93,11 @@ export async function connect() {
 /** Move an open app to the newest version, but never while someone is typing or cooking. */
 const build = document.querySelector<HTMLScriptElement>('script[type=module][src*="index-"]')?.src.split('/').pop()
 let newest = build
+/** Set by the batch scanner: whether photos would be lost by reloading, and how to forget them on sign-out. */
+export const hold = { busy: () => false, clear: () => {} }
 function update() {
   if (!build || !newest || newest === build || sessionStorage.getItem('tried') === newest) return
-  if (document.querySelector('dialog[open]') || /^#\/(edit|cook)/.test(location.hash) || (document.activeElement as HTMLInputElement | null)?.value) return
+  if (hold.busy() || document.querySelector('dialog[open]') || /^#\/(edit|cook)/.test(location.hash) || (document.activeElement as HTMLInputElement | null)?.value) return
   sessionStorage.setItem('tried', newest); location.reload()
 }
 /** Phones often leave a dead connection open after sleeping, so check it answers. */
@@ -124,6 +126,7 @@ export async function logout() {
   try { await post('/api/logout', {}) } catch { return say("Couldn't sign out while offline") }
   const s = ws; ws = undefined; ready = false; s?.close(); clearTimeout(timer)
   state = empty(); for (const k of [KEY, QUEUE, SINCE]) localStorage.removeItem(k)
+  hold.clear()
   setNet('login'); emit()
 }
 async function ask<T>(kind: string, body: unknown): Promise<T> {

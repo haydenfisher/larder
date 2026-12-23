@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { addDays, addToList, CLAUDE_PROMPT, canMake, inKitchen, fmt, fmtAll, fromIso, have, missing, parseIngredient, parseRecipeText, scale, today, uid, type Ingredient, type Recipe } from './lib.ts'
 import { IMPORTS } from './data.ts'
 import { addItems, demo, drawDish, importRecipe, lateLook, say, scannedBy, set, useStore } from './store.ts'
+import { batch, BatchNote } from './Batch.tsx'
 import { Frame, Pages, upload } from './Photo.tsx'
 import { Check, Dish, dishBg, go, Icon, Sheet, Stepper } from './ui.tsx'
 
@@ -24,6 +25,7 @@ export function Recipes() {
       <div className="chips"><a href="#/make">What can we make?</a>{FILTERS.map(x => <button key={x} aria-pressed={x === f} onClick={() => setF(x)}>{x}</button>)}</div>
     </header>
     <main>
+      <BatchNote />
       {!shown.length && <div className="empty"><h2>{recipes.length ? 'No recipes match' : 'No recipes yet'}</h2><p>{recipes.length ? 'Try another word or filter.' : 'Add one from a link, a cookbook page or by typing it in.'}</p></div>}
       <div className="cards">{shown.map(r => { const n = gap(r); return <a key={r.id} className="card" href={`#/recipe/${r.id}`}>
         <div className="pic" style={{ background: dishBg(r) }}><Dish of={r} />{r.fav && <span className="fav"><Icon n="heart" s={18} fill /></span>}</div>
@@ -69,6 +71,7 @@ function AddRecipe({ close }: { close: () => void }) {
       <Pages pages={pages} set={setPages} busy={busy} add={f => { setErr(''); setTodo(f) }} />
       <p className="hint">{demo ? "In this preview a scan loads an example recipe. Your photo isn't sent anywhere." : `Up to 4 photos of one recipe. They are sent to ${scannedBy()} to be read, and the app does not keep them.`}</p>
       <button className="btn wide" disabled={!pages.length || busy} onClick={() => fetchIt('scan', { images: pages.map(upload) })}>{busy ? 'Reading, up to a minute…' : 'Read recipe'}</button>
+      {!pages.length && <button className="btn quiet wide" onClick={() => { close(); go('batch') }}>Scan several recipes</button>}
     </>}
     {err && <p className="err" role="alert">{err}</p>}
     {way !== '' && !busy && !todo.length && <button className="btn quiet wide" onClick={back}>Other ways to add</button>}
@@ -77,9 +80,13 @@ function AddRecipe({ close }: { close: () => void }) {
 
 export function EditRecipe({ id }: { id: string }) {
   const { recipes, plan } = useStore()
-  const old = recipes.find(r => r.id === id), imported = !old && draft
+  const [scan] = useState(() => { const s = batch.items.find(i => 'scan-' + i.id === id && i.recipe); if (s) lastPhoto = s.file ?? null; return s })
+  const waiting = scan ? batch.items.filter(i => i.state === 'ready' && i.id !== scan.id) : []
+  const old = recipes.find(r => r.id === id), imported = !old && (scan || draft)
+  const lost = id.startsWith('scan-') && !scan
+  useEffect(() => { if (lost) location.replace('#/batch') }, [lost])
   const [r, setR] = useState(() => {
-    const b: Recipe = old ?? draft ?? { id: '', title: '', serves: 2, mins: 30, tags: [], ings: [], steps: [], source: '', notes: '', fav: false, art: Math.floor(Math.random() * 8) }
+    const b: Recipe = old ?? (scan ? { ...scan.recipe!, id: '', notes: '', fav: false, art: Math.floor(Math.random() * 8) } : draft) ?? { id: '', title: '', serves: 2, mins: 30, tags: [], ings: [], steps: [], source: '', notes: '', fav: false, art: Math.floor(Math.random() * 8) }
     return { ...b, i: b.ings.join('\n'), s: b.steps.join('\n\n'), t: b.tags.join(', ') }
   })
   const saved = useRef('') // set once saved, so a drawing still under way can catch up
@@ -90,12 +97,16 @@ export function EditRecipe({ id }: { id: string }) {
     const n: Recipe = { ...rest, id: old?.id ?? uid(), title: r.title.trim(), ings: lines(i), steps: lines(s), tags: t.split(',').map(x => x.trim()).filter(Boolean) }
     draft = lastPhoto = null; saved.current = n.id
     set({ recipes: old ? recipes.map(x => x.id === n.id ? n : x) : [n, ...recipes] }, 'Recipe saved')
-    location.replace(`#/recipe/${n.id}`)
+    if (!scan) return location.replace(`#/recipe/${n.id}`)
+    batch.remove(scan.id)
+    location.replace(waiting.length ? `#/edit/scan-${waiting[0].id}` : batch.items.length ? '#/batch' : '#/recipes') // straight on to the next one
   }
+  if (lost) return null
   return <div className="page">
     <nav className="bar"><button className="ico" aria-label="Back" onClick={() => { draft = lastPhoto = null; history.length > 1 ? history.back() : go('recipes') }}><Icon n="back" /></button><h1>{old ? 'Edit recipe' : imported ? 'Check the recipe' : 'New recipe'}</h1></nav>
     <form className="form" onSubmit={e => { e.preventDefault(); save() }}>
-      {imported && <p className="demo">Check every amount against the original, then save. Small print can be misread.</p>}
+      {imported && <p className="demo">Check every amount against the original, then save. Small print can be misread.{waiting.length > 0 && ` ${waiting.length} more ready after this.`}</p>}
+      {scan && scan.pages.length > 0 && <details className="compare"><summary>Compare with the photo</summary>{scan.pages.map((p, k) => <img key={k} src={p} alt={`Page ${k + 1}`} />)}</details>}
       <Drawing r={r} ings={r.i} saved={saved} up={up} />
       <label className="field">Name<input required value={r.title} onChange={e => up({ title: e.target.value })} /></label>
       <div className="two">
@@ -108,7 +119,7 @@ export function EditRecipe({ id }: { id: string }) {
       <label className="field">Tags<input value={r.t} onChange={e => up({ t: e.target.value })} placeholder="Vegetarian, Quick" /></label>
       <label className="field">Source<input value={r.source} onChange={e => up({ source: e.target.value })} placeholder="Book and page, or website" /></label>
       <label className="field">Our notes<textarea rows={3} value={r.notes} onChange={e => up({ notes: e.target.value })} /></label>
-      <button className="btn wide">Save recipe</button>
+      <button className="btn wide">{waiting.length ? 'Save and check next' : 'Save recipe'}</button>
       {old && <button type="button" className="btn quiet danger wide" onClick={() => { set({ recipes: recipes.filter(x => x.id !== id), plan: plan.filter(m => m.recipeId !== id) }, 'Recipe deleted'); location.replace('#/recipes') }}>Delete recipe</button>}
     </form>
   </div>

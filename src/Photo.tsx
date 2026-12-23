@@ -14,12 +14,12 @@ function draw(img: HTMLCanvasElement | ImageBitmap, max: number, turn = false, b
 }
 
 /** Turn a photo upright and frame the part that matters: sideways or tiny print makes the reader guess. */
-export function Frame({ file, hint, use, skip }: { file: File; hint: string; use: (photo: string) => void; skip: (bad: boolean) => void }) {
+export function Frame({ file, hint, turns = 0, use, skip }: { file: File; hint: string; turns?: number; use: (photo: string, turns: number) => void; skip: (bad: boolean) => void }) {
   const [img, setImg] = useState<HTMLCanvasElement | null>(null), [src, setSrc] = useState(''), [box, setBox] = useState(FULL)
-  const area = useRef<HTMLDivElement>(null)
+  const area = useRef<HTMLDivElement>(null), turned = useRef(turns)
   useEffect(() => {
     let on = true
-    createImageBitmap(file, { imageOrientation: 'from-image' }).then(b => { const c = draw(b, 4000); b.close(); if (on) setImg(c) }, () => { if (on) skip(true) })
+    createImageBitmap(file, { imageOrientation: 'from-image' }).then(b => { let c = draw(b, 4000); b.close(); for (let i = 0; i < turns; i++) c = draw(c, 4000, true); if (on) setImg(c) }, () => { if (on) skip(true) })
     return () => { on = false }
   }, [file])
   useEffect(() => { if (img) setSrc(draw(img, 1100).toDataURL('image/jpeg', .8)) }, [img])
@@ -42,8 +42,8 @@ export function Frame({ file, hint, use, skip }: { file: File; hint: string; use
       <div className="crop" style={{ left: pc(box.x), top: pc(box.y), right: pc(1 - box.r), bottom: pc(1 - box.b) }} />
       {(['x', 'r'] as const).flatMap(h => (['y', 'b'] as const).map(v => <button key={h + v} type="button" className="corner" aria-label={`${v === 'y' ? 'Top' : 'Bottom'} ${h === 'x' ? 'left' : 'right'} corner`}
         style={{ left: pc(box[h]), top: pc(box[v]) }} onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={drag(h, v)} onKeyDown={nudge(h, v)} />))}</div>}</div>
-    <div className="acts"><button type="button" className="btn" disabled={!img} onClick={() => use(draw(img!, 2200, false, box).toDataURL('image/jpeg', .88))}>Use photo</button>
-      <button type="button" className="btn quiet" disabled={!img} onClick={() => { setImg(draw(img!, 4000, true)); setBox(FULL) }}>Turn</button></div>
+    <div className="acts"><button type="button" className="btn" disabled={!img} onClick={() => use(draw(img!, 2200, false, box).toDataURL('image/jpeg', .88), turned.current)}>Use photo</button>
+      <button type="button" className="btn quiet" disabled={!img} onClick={() => { turned.current = (turned.current + 1) % 4; setImg(draw(img!, 4000, true)); setBox(FULL) }}>Turn</button></div>
     <button type="button" className="btn quiet wide" onClick={() => skip(false)}>Leave this photo out</button>
   </>
 }
