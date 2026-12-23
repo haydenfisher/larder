@@ -159,6 +159,6 @@ export class Household extends DurableObject<Env> {
   }
   async scan(req: Request) {
     const { photos } = await this.photos(req)
-    return json({ recipe: await this.read(photos, 'Copy the recipe from this cookbook.', 'Cookbook scan') })
+    return json({ recipe: await this.read(photos, 'Copy the recipe from this cookbook.', '') })
   }
 }

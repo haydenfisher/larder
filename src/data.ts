@@ -116,7 +116,7 @@ export const IMPORTS: Record<'link' | 'scan', Recipe> = {
     500 g potatoes, diced
     1 l vegetable stock
     100 ml cream`, ['Melt the butter in a large pan. Add the leeks and cook gently for 10 minutes, without browning.',
-    'Add the potatoes and stock. Simmer for 20 minutes, until very tender.', 'Blend until smooth, stir in the cream and season to taste.'], { source: 'Example cookbook scan' }),
+    'Add the potatoes and stock. Simmer for 20 minutes, until very tender.', 'Blend until smooth, stir in the cream and season to taste.'], { source: '', book: 'Example cookbook', page: 84 }),
 }
 
 export type State = { recipes: Recipe[]; list: ReturnType<typeof addToList>; plan: Meal[]; stock: Stock[]; foods: Food[] }

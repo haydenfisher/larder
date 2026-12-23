@@ -1,5 +1,5 @@
 // Reads the recipe data most sites embed for search engines (schema.org JSON-LD). Pure; covered by recipe.test.ts.
-export type Imported = { title: string; serves: number; mins: number; tags: string[]; ings: string[]; steps: string[]; source: string }
+export type Imported = { title: string; serves: number; mins: number; tags: string[]; ings: string[]; steps: string[]; source: string; page?: number }
 
 const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', deg: '°', frac12: '½', frac14: '¼', frac34: '¾', ndash: '–', mdash: '–', rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', eacute: 'é', egrave: 'è', ecirc: 'ê', agrave: 'à', acirc: 'â', ccedil: 'ç', ocirc: 'ô', icirc: 'î', ucirc: 'û', oelig: 'œ' }
 const decode = (s: string) => s.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (m, d, h, n) => {
@@ -52,6 +52,7 @@ export function fromHtml(html: string, source: string): Imported | null {
 export function tidy(r: Imported): Imported {
   const n = (x: number, lo: number, hi: number, or: number) => Number.isFinite(x) && x >= lo ? Math.min(Math.round(x), hi) : or
   const strs = (x: unknown, max: number) => list(x).map(clean).filter(Boolean).slice(0, max).map(s => s.slice(0, 1500))
-  return { title: clean(r.title).replace(/\s+recipe$/i, '').slice(0, 200) || 'Untitled recipe', serves: n(r.serves, 1, 20, 4), mins: n(r.mins, 1, 5000, 30), tags: strs(r.tags, 8), ings: strs(r.ings, 80), steps: strs(r.steps, 60), source: clean(r.source).slice(0, 200) }
+  return { title: clean(r.title).replace(/\s+recipe$/i, '').slice(0, 200) || 'Untitled recipe', serves: n(r.serves, 1, 20, 4), mins: n(r.mins, 1, 5000, 30), tags: strs(r.tags, 8), ings: strs(r.ings, 80), steps: strs(r.steps, 60), source: clean(r.source).slice(0, 200),
+    ...(Number.isInteger(r.page) && r.page! > 0 && r.page! < 2000 ? { page: r.page } : {}) }
 }
 export const pageText = (html: string) => clean(html.replace(/<(script|style|svg|nav|footer|noscript)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<\/(p|li|h\d|div|tr)>/gi, ' ; '))

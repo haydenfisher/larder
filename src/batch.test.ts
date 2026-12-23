@@ -13,7 +13,7 @@ test('joins pages, reads two at a time and names the book', async () => {
   b.addPage('b', undefined, false); b.addPage('c', undefined, false); b.release()
   assert.deepEqual(calls.map(c => c.pages), [['a1', 'a2'], ['b']])
   calls[0].ok(recipe('A')); await tick()
-  assert.deepEqual(b.items.map(i => i.state), ['ready', 'reading', 'reading']); assert.equal(b.items[0].recipe!.source, 'Feast')
+  assert.deepEqual(b.items.map(i => i.state), ['ready', 'reading', 'reading']); assert.equal(b.items[0].recipe!.book, 'Feast')
 })
 test('one failure leaves the rest going, and can be tried again', async () => {
   const { b, calls } = setup(); for (const p of 'abc') b.addPage(p, undefined, false); b.release()

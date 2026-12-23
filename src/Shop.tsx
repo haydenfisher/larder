@@ -13,7 +13,7 @@ export function Shop() {
     addItems([{ name: i.name, amounts: [{ qty: i.qty, unit: i.unit }] }], true); setText('')
   }
   const typed = parseIngredient(text).name.toLowerCase()
-  const known = [...new Set([...foods, ...stock].map(s => s.name))].filter(n => typed.length > 1 && n.toLowerCase().includes(typed) && n.toLowerCase() !== typed).slice(0, 4)
+  const known = [...new Set([...foods, ...stock.filter(s => !s.portions)].map(s => s.name))].filter(n => typed.length > 1 && n.toLowerCase().includes(typed) && n.toLowerCase() !== typed).slice(0, 4)
   const row = (i: ListItem) => <li key={i.id}>
     <Check on={i.done} onChange={() => toggle(i.id)}><span>{i.name}</span></Check>
     <button className="amt" onClick={() => setEdit(i)} aria-label={`Edit ${i.name}`}>{fmtAll(i.amounts) || <Icon n="more" s={20} />}</button>

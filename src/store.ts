@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
-import { addToList, aisleOf, findStock, foodId, isFood, placeFor, uid, upsertFood, type Amount, type Level } from './lib.ts'
+import { addToList, aisleOf, findStock, foodId, isFood, placeFor, uid, upsertFood, type Amount, type Level, type Stock } from './lib.ts'
+import { cooksOf, withCooks } from './meals.ts'
 import type { Look } from './look.ts'
 import { RECIPES, seed, type State } from './data.ts'
 import { apply, COLLECTIONS, diff, enqueue, refill, validOps, type Op, type Queued } from './sync.ts'
@@ -126,7 +127,7 @@ export async function logout() {
   try { await post('/api/logout', {}) } catch { return say("Couldn't sign out while offline") }
   const s = ws; ws = undefined; ready = false; s?.close(); clearTimeout(timer)
   state = empty(); for (const k of [KEY, QUEUE, SINCE]) localStorage.removeItem(k)
-  hold.clear()
+  hold.clear(); setMe('')
   setNet('login'); emit()
 }
 async function ask<T>(kind: string, body: unknown): Promise<T> {
@@ -137,7 +138,7 @@ async function ask<T>(kind: string, body: unknown): Promise<T> {
   if (!r.ok) throw new Error(d.error)
   return d
 }
-export type Imported = { title: string; serves: number; mins: number; tags: string[]; ings: string[]; steps: string[]; source: string }
+export type Imported = { title: string; serves: number; mins: number; tags: string[]; ings: string[]; steps: string[]; source: string; book?: string; page?: number }
 export const importRecipe = async (kind: 'link' | 'scan', body: unknown) => (await ask<{ recipe: Imported }>(kind, body)).recipe
 export const readShelves = async (images: object[]) => (await ask<{ items: { name: string; place: string }[] }>('kitchen', { images })).items
 export const drawDish = async (image: object, title: string, ings: string) => (await ask<{ look: Look }>('drawing', { images: [image], title, ings })).look
@@ -148,12 +149,21 @@ export function addItems(items: { name: string; amounts: Amount[] }[], quiet = f
 }
 
 /** Changing a level also puts a staple on the list once it runs low. */
-export function setLevels(changes: Record<string, Level>, done?: string) {
+export function setLevels(changes: Record<string, Level>, done?: string, also: Partial<State> = {}, extra: Stock[] = []) {
   const stock = state.stock.map(s => changes[s.id] ? { ...s, level: changes[s.id], useBy: changes[s.id] === 'out' ? undefined : s.useBy } : s)
   const need = state.stock.filter(s => s.staple && s.level === 'plenty' && changes[s.id] && changes[s.id] !== 'plenty')
   const msg = need.length ? `${need.map(s => s.name).join(', ')} added to the list` : done
-  set({ stock, list: addToList(state.list, need.map(s => ({ name: s.name, amounts: [] })), state.foods) }, msg)
+  set({ ...also, stock: [...stock, ...extra], list: addToList(state.list, need.map(s => ({ name: s.name, amounts: [] })), state.foods) }, msg)
 }
+/** A meal was cooked: note the date, what ran down and any leftovers, all undone together. */
+export const cooked = (id: string, date: string, levels: Record<string, Level>, left?: Stock) =>
+  setLevels(levels, left ? 'Meal and leftovers saved' : 'Meal saved', { recipes: state.recipes.map(r => r.id === id ? withCooks(r, [...cooksOf(r), date]) : r) }, left ? [left] : [])
+
+// ---- whose phone this is, for ratings ----
+const ME = 'two-spoons-me'
+let me = localStorage.getItem(ME) ?? ''
+export const useMe = () => useSyncExternalStore(sub, () => me)
+export const setMe = (name: string) => { me = name.trim(); localStorage.setItem(ME, me); emit() }
 
 /** Move ticked shopping into the kitchen. Household items are just cleared. */
 export function putAway() {

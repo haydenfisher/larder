@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { aisleFor, daysUntil, key, missing, parseIngredient, placeFor, PLACES, uid, type Level, type Stock } from './lib.ts'
+import { aisleFor, today, daysUntil, key, missing, parseIngredient, placeFor, PLACES, uid, type Level, type Stock } from './lib.ts'
+import { keepUntil } from './meals.ts'
 import { addItems, addSamples, backupFile, demo, logout, reset, restore, say, set, setLevels, unsent, useNet, useStore } from './store.ts'
 import { StockUp } from './StockUp.tsx'
 import { Icon, Pick, Sheet } from './ui.tsx'
@@ -12,6 +13,7 @@ export function Kitchen() {
   const [place, setPlace] = useState('All'), [edit, setEdit] = useState<Stock | null>(null), [menu, setMenu] = useState(false), [lots, setLots] = useState(false)
   const soon = stock.filter(s => s.useBy && s.level !== 'out' && daysUntil(s.useBy) <= 3).sort((a, b) => a.useBy!.localeCompare(b.useBy!))
   const ideas = recipes.map(r => ({ r, uses: soon.filter(s => r.ings.some(i => key(parseIngredient(i).name) === key(s.name))), n: missing(r, stock).length })).filter(x => x.uses.length).sort((a, b) => b.uses.length - a.uses.length || a.n - b.n).slice(0, 3)
+  const eat = (s: Stock) => set({ stock: s.portions! > 1 ? stock.map(x => x.id === s.id ? { ...x, portions: s.portions! - 1 } : x) : stock.filter(x => x.id !== s.id) }, s.portions! > 1 ? `${s.portions! - 1} left` : 'All eaten')
   const blank = (): Stock => ({ id: '', name: '', place: place === 'All' ? 'Fridge' : place, level: 'plenty', staple: false })
   return <>
     <header className="top">
@@ -26,8 +28,8 @@ export function Kitchen() {
       </section>}
       {!stock.length && <div className="empty"><h2>Nothing here yet</h2><p>Photograph your shelves to fill this quickly. Shopping you put away lands here too.</p></div>}
       <div className="cols">{PLACES.filter(p => place === 'All' || p === place).map(p => { const it = stock.filter(s => s.place === p).sort((a, b) => a.name.localeCompare(b.name)); return it.length > 0 && <section key={p}><h2>{p}</h2><ul className="rows stock">{it.map(s => <li key={s.id}>
-        <button className="name" onClick={() => setEdit(s)}><b>{s.name}</b>{(s.useBy || s.staple) && <small>{[s.useBy && when(s.useBy), s.staple && 'Staple'].filter(Boolean).join(', ')}</small>}</button>
-        <button className={`lvl ${s.level}`} aria-label={`${s.name}: ${s.level}. Tap to change`} onClick={() => setLevels({ [s.id]: s.level === 'plenty' ? 'low' : s.level === 'low' ? 'out' : 'plenty' })}><i /><i />{LEVELS.find(l => l[0] === s.level)![1]}</button></li>)}</ul></section> })}</div>
+        <button className="name" onClick={() => setEdit(s)}><b>{s.name}</b>{(s.useBy || s.staple || s.portions) && <small>{[s.portions && `${s.portions} ${s.portions === 1 ? 'portion' : 'portions'}`, s.useBy && when(s.useBy), s.staple && 'Staple'].filter(Boolean).join(', ')}</small>}</button>
+        {s.portions ? <button className="btn quiet eat" aria-label={`Eat one portion of ${s.name}`} onClick={() => eat(s)}>Eat one</button> : <button className={`lvl ${s.level}`} aria-label={`${s.name}: ${s.level}. Tap to change`} onClick={() => setLevels({ [s.id]: s.level === 'plenty' ? 'low' : s.level === 'low' ? 'out' : 'plenty' })}><i /><i />{LEVELS.find(l => l[0] === s.level)![1]}</button>}</li>)}</ul></section> })}</div>
     </main>
     {edit && <EditStock s={edit} close={() => setEdit(null)} />}
     {lots && <StockUp close={() => setLots(false)} />}
@@ -39,7 +41,7 @@ export function Kitchen() {
 }
 
 function EditStock({ s, close }: { s: Stock; close: () => void }) {
-  const { stock, list, foods } = useStore()
+  const { stock, list, foods, recipes } = useStore()
   const [v, setV] = useState(s), [moved, setMoved] = useState(false)
   const up = (c: Partial<Stock>) => setV({ ...v, ...c })
   const save = () => {
@@ -50,11 +52,11 @@ function EditStock({ s, close }: { s: Stock; close: () => void }) {
   }
   return <Sheet title={s.id ? s.name : 'Add food'} onClose={close}><form onSubmit={e => { e.preventDefault(); save() }}>
     <label className="field">Name<input required value={v.name} autoFocus={!s.id} onChange={e => up({ name: e.target.value, ...(!s.id && !moved ? { place: placeFor(aisleFor(e.target.value, foods)) } : {}) })} /></label>
-    <div className="field">Where<Pick label="Where" options={PLACES} value={v.place} set={p => { setMoved(true); up({ place: p }) }} /></div>
-    <div className="field">How much<Pick label="How much" options={LEVELS} value={v.level} set={l => up({ level: l })} /></div>
+    <div className="field">Where<Pick label="Where" options={v.portions !== undefined ? PLACES.slice(0, 2) : PLACES} value={v.place} set={p => { setMoved(true); up({ place: p, ...(v.portions && p !== v.place ? { useBy: keepUntil(recipes.find(r => r.id === v.recipeId), p, today()) } : {}) }) }} /></div>
+    {v.portions !== undefined ? <label className="field">Portions<input type="number" min="1" max="20" required value={v.portions || ''} onChange={e => up({ portions: +e.target.value })} /></label> : <div className="field">How much<Pick label="How much" options={LEVELS} value={v.level} set={l => up({ level: l })} /></div>}
     <label className="field">Use by (optional)<input type="date" value={v.useBy ?? ''} onChange={e => up({ useBy: e.target.value })} /></label>
-    <label className="switch"><input type="checkbox" checked={v.staple} onChange={e => up({ staple: e.target.checked })} /><span><b>Staple</b><small>Goes on the shopping list when it runs low</small></span></label>
-    <div className="acts"><button className="btn">Save</button>{s.id && <>{!list.some(i => !i.done && key(i.name) === key(s.name)) && <button type="button" className="btn quiet" onClick={() => { addItems([{ name: s.name, amounts: [] }]); close() }}>Add to list</button>}
+    {!s.portions && <label className="switch"><input type="checkbox" checked={v.staple} onChange={e => up({ staple: e.target.checked })} /><span><b>Staple</b><small>Goes on the shopping list when it runs low</small></span></label>}
+    <div className="acts"><button className="btn">Save</button>{s.id && <>{!s.portions && !list.some(i => !i.done && key(i.name) === key(s.name)) && <button type="button" className="btn quiet" onClick={() => { addItems([{ name: s.name, amounts: [] }]); close() }}>Add to list</button>}
       <button type="button" className="btn quiet danger" onClick={() => { set({ stock: stock.filter(x => x.id !== s.id) }, `${s.name} removed`); close() }}>Remove</button></>}</div>
   </form></Sheet>
 }

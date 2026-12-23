@@ -4,12 +4,15 @@ export type Amount = { qty: number | null; unit: string }
 export type Ingredient = Amount & { name: string; note: string }
 export type Recipe = {
   id: string; title: string; serves: number; mins: number; tags: string[]
-  ings: string[]; steps: string[]; source: string; notes: string; fav: boolean; art: number; look?: Look; cooked?: string
+  ings: string[]; steps: string[]; source: string; notes: string; fav: boolean; art: number; look?: Look
+  book?: string; page?: number // undefined book: saved before books had their own box, see bookOf
+  cooked?: string; cooks?: string[] // the last date, and every date
+  ratings?: Record<string, number> // 1 to 5, by name
 }
 export type ListItem = { id: string; name: string; amounts: Amount[]; aisle: string; done: boolean }
 export type Meal = { id: string; date: string; recipeId?: string; text?: string; servings: number }
 export type Level = 'plenty' | 'low' | 'out'
-export type Stock = { id: string; name: string; place: string; level: Level; useBy?: string; staple: boolean }
+export type Stock = { id: string; name: string; place: string; level: Level; useBy?: string; staple: boolean; portions?: number; recipeId?: string } // portions: leftovers
 
 export const uid = () => Math.random().toString(36).slice(2, 10)
 
@@ -135,7 +138,7 @@ export function canMake(recipes: Recipe[], stock: Stock[]): Idea[] {
   return recipes.map(r => {
     const ings = r.ings.map(l => parseIngredient(l).name).filter(Boolean)
     return { r, all: ings.length, need: [...new Set(ings.filter(n => !have(stock, n)))], uses: soon.filter(s => ings.some(n => inKitchen([s], n))) }
-  }).filter(i => i.all > 0 && i.need.length <= 4 && i.need.length < i.all / 2 + .01).sort((a, b) => score(a) - score(b) || a.r.mins - b.r.mins)
+  }).filter(i => i.all > 0 && i.need.length <= 4 && i.need.length < i.all / 2 + .01).sort((a, b) => score(a) - score(b) || (a.r.mins || 999) - (b.r.mins || 999))
 }
 
 // ---- cooking steps ----

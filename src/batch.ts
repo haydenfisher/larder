@@ -1,5 +1,5 @@
 // A queue of scanned recipes: framed photos wait, are read two at a time, then wait to be checked.
-export type Read = { title: string; serves: number; mins: number; tags: string[]; ings: string[]; steps: string[]; source: string }
+export type Read = { title: string; serves: number; mins: number; tags: string[]; ings: string[]; steps: string[]; source: string; book?: string; page?: number }
 export type Item = { id: string; state: 'framing' | 'waiting' | 'reading' | 'ready' | 'failed'; pages: string[]; file?: File; book: string; recipe?: Read; err?: string }
 const AT_ONCE = 2, LOST = 'The app closed before this was read. Add the photo again.'
 export const MAX_PAGES = 4
@@ -42,7 +42,7 @@ export class Batch {
   async run({ id, pages, book }: Item) {
     try {
       const r = await this.read(pages)
-      this.edit(id, { state: 'ready', recipe: book ? { ...r, source: book } : r })
+      this.edit(id, { state: 'ready', recipe: book ? { ...r, book, source: '' } : r })
     } catch (e) {
       const err = (e as Error).message
       this.edit(id, { state: 'failed', err })
