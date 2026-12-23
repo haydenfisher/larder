@@ -1,6 +1,6 @@
 // Record-level changes, shared by the app and the Worker. Pure; covered by sync.test.ts.
 import type { State } from './data.ts'
-export const COLLECTIONS = ['recipes', 'list', 'plan', 'stock'] as const
+export const COLLECTIONS = ['recipes', 'list', 'plan', 'stock', 'foods'] as const
 export type Collection = typeof COLLECTIONS[number]
 export type Op = { c: Collection; id: string; v: { id: string } | null }
 export type Queued = Op & { k: string }

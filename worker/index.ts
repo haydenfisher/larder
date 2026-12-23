@@ -1,9 +1,9 @@
 import { DurableObject } from 'cloudflare:workers'
 import { validOps } from '../src/sync.ts'
-import { ImportError, readRecipe } from './claude.ts'
+import { ImportError, readFree, readRecipe, type Photo } from './claude.ts'
 import { fromHtml, pageText } from './recipe.ts'
 
-type Env = { HOUSEHOLD: DurableObjectNamespace<Household>; HOUSEHOLD_CODE?: string; ANTHROPIC_API_KEY?: string; SCAN_MODEL: string }
+type Env = { HOUSEHOLD: DurableObjectNamespace<Household>; HOUSEHOLD_CODE?: string; ANTHROPIC_API_KEY?: string; SCAN_MODEL: string; AI: Ai }
 const YEAR = 31_536_000, IMPORTS_PER_DAY = 40, MAX_PAGE = 4_000_000, MAX_SCAN = 14_000_000
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
 const json = (body: unknown, status = 200, headers = {}) => Response.json(body, { status, headers: { 'cache-control': 'no-store', ...headers } })
@@ -34,7 +34,7 @@ export class Household extends DurableObject<Env> {
     if (path === '/api/login' && req.method === 'POST') return this.login(req, code)
     if (path === '/api/logout' && req.method === 'POST') return json({ ok: true }, 200, { 'set-cookie': this.cookie('', 0) })
     if (!await this.signedIn(req, code)) return json({ error: 'Sign in' }, 401)
-    if (path === '/api/me') return json({ ok: true, scan: !!this.env.ANTHROPIC_API_KEY })
+    if (path === '/api/me') return json({ ok: true, scan: true, reader: this.env.ANTHROPIC_API_KEY ? 'Claude' : 'Cloudflare' })
     if (path === '/api/sync' && socket) {
       const pair = new WebSocketPair()
       this.ctx.acceptWebSocket(pair[1])
@@ -112,10 +112,11 @@ export class Household extends DurableObject<Env> {
       console.error(e); return json({ error: 'Something went wrong. Try again.' }, 500)
     }
   }
-  claude(content: Parameters<typeof readRecipe>[2], source: string) {
-    if (!this.env.ANTHROPIC_API_KEY) throw new ImportError("Scanning isn't set up yet. Copy the text and use Paste text instead.")
-    if (!this.allow('claude', IMPORTS_PER_DAY, 864e5)) throw new ImportError("That's the limit for today. Try again tomorrow.")
-    return readRecipe(this.env.ANTHROPIC_API_KEY, this.env.SCAN_MODEL, content, source)
+  /** Claude if there is a key, otherwise Cloudflare's free allowance. */
+  read(photos: Photo[], ask: string, source: string) {
+    if (!this.allow('scan', IMPORTS_PER_DAY, 864e5)) throw new ImportError("That's the limit for today. Try again tomorrow.")
+    if (!this.env.ANTHROPIC_API_KEY) return readFree(this.env.AI as unknown as Parameters<typeof readFree>[0], photos, ask, source)
+    return readRecipe(this.env.ANTHROPIC_API_KEY, this.env.SCAN_MODEL, [...photos.map(p => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: p.type as typeof TYPES[number], data: p.data } })), { type: 'text', text: ask }], source)
   }
   async link(req: Request, self: string) {
     const { url } = await req.json<{ url?: unknown }>().catch(() => ({ url: '' }))
@@ -133,18 +134,14 @@ export class Household extends DurableObject<Env> {
     const source = u.hostname.replace(/^www\./, ''), found = fromHtml(html, source)
     if (found) return json({ recipe: found })
     const text = pageText(html)
-    if (!this.env.ANTHROPIC_API_KEY || text.length > 120_000) throw new ImportError('No recipe data on that page. Copy its text and use Paste text instead.')
-    return json({ recipe: await this.claude([{ type: 'text', text: `<page>\n${text}\n</page>\n\nCopy the recipe from this web page.` }], source) })
+    if (text.length > 120_000) throw new ImportError('No recipe data on that page. Copy its text and use Paste text instead.')
+    return json({ recipe: await this.read([], `<page>\n${text}\n</page>\n\nCopy the recipe from this web page.`, source) })
   }
   async scan(req: Request) {
     if (+(req.headers.get('content-length') ?? 0) > MAX_SCAN) throw new ImportError('Those photos are too large.')
     const { images } = await req.json<{ images?: { type: string; data: string }[] }>().catch(() => ({ images: undefined }))
     if (!Array.isArray(images) || !images.length || images.length > 4) throw new ImportError('Add between 1 and 4 photos.')
-    const content = images.map(i => {
-      const media_type = TYPES.find(t => t === i?.type)
-      if (!media_type || typeof i.data !== 'string') throw new ImportError("That photo type isn't supported.")
-      return { type: 'image' as const, source: { type: 'base64' as const, media_type, data: i.data } }
-    })
-    return json({ recipe: await this.claude([...content, { type: 'text', text: 'Copy the recipe from this cookbook.' }], 'Cookbook scan') })
+    for (const i of images) if (!TYPES.some(t => t === i?.type) || typeof i.data !== 'string') throw new ImportError("That photo type isn't supported.")
+    return json({ recipe: await this.read(images.map(({ type, data }) => ({ type, data })), 'Copy the recipe from this cookbook.', 'Cookbook scan') })
   }
 }

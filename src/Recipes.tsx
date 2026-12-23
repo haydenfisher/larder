@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { addDays, addToList, CLAUDE_PROMPT, findStock, fmt, fmtAll, fromIso, have, missing, parseIngredient, parseRecipeText, scale, today, uid, type Ingredient, type Recipe } from './lib.ts'
 import { IMPORTS } from './data.ts'
-import { addItems, demo, importRecipe, scanReady, set, useStore } from './store.ts'
+import { addItems, demo, importRecipe, scannedBy, set, useStore } from './store.ts'
 import { Check, Dish, dishBg, go, Icon, Sheet, Stepper } from './ui.tsx'
 
 const FILTERS = ['All', 'Ready to cook', 'Favourites', 'Quick', 'Vegetarian']
@@ -33,16 +33,55 @@ export function Recipes() {
   </>
 }
 
-/** Shrink a photo so it uploads quickly but stays readable. */
-async function shrink(file: File) {
-  const img = await createImageBitmap(file, { imageOrientation: 'from-image' }), k = Math.min(1, 2400 / Math.max(img.width, img.height))
-  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k)
-  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height); img.close()
-  return c.toDataURL('image/jpeg', .85)
+type Box = { x: number; y: number; r: number; b: number } // edges as fractions of the photo
+const FULL: Box = { x: .03, y: .03, r: .97, b: .97 }
+
+function draw(img: HTMLCanvasElement | ImageBitmap, max: number, turn = false, box: Box = { x: 0, y: 0, r: 1, b: 1 }) {
+  const c = document.createElement('canvas'), g = c.getContext('2d')!
+  const w = (box.r - box.x) * img.width, h = (box.b - box.y) * img.height, k = Math.min(1, max / Math.max(w, h))
+  c.width = Math.round((turn ? h : w) * k); c.height = Math.round((turn ? w : h) * k)
+  if (turn) { g.translate(0, c.height); g.rotate(-Math.PI / 2) }
+  g.drawImage(img, box.x * img.width, box.y * img.height, w, h, 0, 0, w * k, h * k)
+  return c
+}
+
+/** Turn a photo upright and frame just the recipe: sideways or tiny print makes the reader guess. */
+function Frame({ file, use, skip }: { file: File; use: (photo: string) => void; skip: (bad: boolean) => void }) {
+  const [img, setImg] = useState<HTMLCanvasElement | null>(null), [src, setSrc] = useState(''), [box, setBox] = useState(FULL)
+  const area = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let on = true
+    createImageBitmap(file, { imageOrientation: 'from-image' }).then(b => { const c = draw(b, 4000); b.close(); if (on) setImg(c) }, () => { if (on) skip(true) })
+    return () => { on = false }
+  }, [file])
+  useEffect(() => { if (img) setSrc(draw(img, 1100).toDataURL('image/jpeg', .8)) }, [img])
+  const move = (h: 'x' | 'r', v: 'y' | 'b', px: number, py: number) => setBox(o => {
+    const n = { ...o, [h]: Math.min(1, Math.max(0, px)), [v]: Math.min(1, Math.max(0, py)) }
+    return n.r - n.x < .12 || n.b - n.y < .12 ? o : n
+  })
+  const drag = (h: 'x' | 'r', v: 'y' | 'b') => (e: React.PointerEvent) => {
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+    const q = area.current!.getBoundingClientRect(); move(h, v, (e.clientX - q.left) / q.width, (e.clientY - q.top) / q.height)
+  }
+  const nudge = (h: 'x' | 'r', v: 'y' | 'b') => (e: React.KeyboardEvent) => {
+    const d = { ArrowLeft: [-.02, 0], ArrowRight: [.02, 0], ArrowUp: [0, -.02], ArrowDown: [0, .02] }[e.key]
+    if (d) { e.preventDefault(); move(h, v, box[h] + d[0], box[v] + d[1]) }
+  }
+  const pc = (n: number) => `${n * 100}%`
+  return <>
+    <p>Turn the photo until the words are upright, then drag the corners to fit just the recipe.</p>
+    <div className="frame">{src && <div ref={area}><img src={src} alt="Your photo" draggable={false} />
+      <div className="crop" style={{ left: pc(box.x), top: pc(box.y), right: pc(1 - box.r), bottom: pc(1 - box.b) }} />
+      {(['x', 'r'] as const).flatMap(h => (['y', 'b'] as const).map(v => <button key={h + v} type="button" className="corner" aria-label={`${v === 'y' ? 'Top' : 'Bottom'} ${h === 'x' ? 'left' : 'right'} corner`}
+        style={{ left: pc(box[h]), top: pc(box[v]) }} onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={drag(h, v)} onKeyDown={nudge(h, v)} />))}</div>}</div>
+    <div className="acts"><button className="btn" disabled={!img} onClick={() => use(draw(img!, 2200, false, box).toDataURL('image/jpeg', .88))}>Use photo</button>
+      <button className="btn quiet" disabled={!img} onClick={() => { setImg(draw(img!, 4000, true)); setBox(FULL) }}>Turn</button></div>
+    <button className="btn quiet wide" onClick={() => skip(false)}>Leave this photo out</button>
+  </>
 }
 
 function AddRecipe({ close }: { close: () => void }) {
-  const [way, setWay] = useState<'' | 'link' | 'paste' | 'scan'>(''), [text, setText] = useState(''), [pages, setPages] = useState<string[]>([])
+  const [way, setWay] = useState<'' | 'link' | 'paste' | 'scan'>(''), [text, setText] = useState(''), [pages, setPages] = useState<string[]>([]), [todo, setTodo] = useState<File[]>([])
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [copied, setCopied] = useState(false), live = useRef(true)
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
   const open = (r: Omit<Recipe, 'id' | 'notes' | 'fav' | 'art'> | null) => { draft = r && { ...r, id: '', notes: '', fav: false, art: Math.floor(Math.random() * 8) }; close(); go('edit/new') }
@@ -51,12 +90,8 @@ function AddRecipe({ close }: { close: () => void }) {
     setBusy(true); setErr('')
     try { const r = await importRecipe(kind, body); if (live.current) open(r) } catch (e) { if (live.current) { setErr((e as Error).message); setBusy(false) } }
   }
-  const addPages = async (files: FileList | null) => {
-    setErr('')
-    try { const add = await Promise.all([...files ?? []].slice(0, 4 - pages.length).map(shrink)); setPages(p => [...p, ...add].slice(0, 4)) } catch { setErr("That photo couldn't be opened. Try taking it again.") }
-  }
-  const back = () => { setWay(''); setErr(''); setText('') }
-  return <Sheet title={{ '': 'Add a recipe', link: 'From a link', paste: 'Paste text', scan: 'Scan a cookbook' }[way]} onClose={close}>
+  const back = () => { setWay(''); setErr(''); setText(''); setTodo([]) }
+  return <Sheet title={{ '': 'Add a recipe', link: 'From a link', paste: 'Paste text', scan: todo.length ? 'Frame the recipe' : 'Scan a cookbook' }[way]} onClose={close}>
     {way === '' && <div className="ways">
       <button onClick={() => setWay('link')}><Icon n="link" s={28} /><b>From a link</b><span>Paste a web address</span></button>
       <button onClick={() => setWay('scan')}><Icon n="camera" s={28} /><b>Scan a cookbook</b><span>Photograph the page</span></button>
@@ -74,15 +109,16 @@ function AddRecipe({ close }: { close: () => void }) {
       <p className="hint">In the Claude app, attach a photo of the page with this request, then paste the answer above.</p>
       <button type="button" className="btn quiet wide" onClick={() => navigator.clipboard.writeText(CLAUDE_PROMPT).then(() => setCopied(true), () => setErr("Couldn't copy on this phone."))}>{copied ? 'Request copied' : 'Copy the request for Claude'}</button>
     </form>}
-    {way === 'scan' && <>
-      {!demo && !scanReady() ? <><p>Scanning in the app isn't switched on yet. You can still photograph a page in the Claude app and paste the answer.</p><button className="btn wide" onClick={() => setWay('paste')}>Paste text instead</button></> : <>
-        <div className="pages">{pages.map((p, k) => <img key={k} src={p} alt={`Page ${k + 1}`} />)}
-          {pages.length < 4 && !busy && <label><input type="file" accept="image/*" multiple onChange={e => { void addPages(e.target.files); e.target.value = '' }} /><Icon n="camera" />{pages.length ? 'Add page' : 'Photo'}</label>}</div>
-        <p className="hint">{demo ? "In this preview a scan loads an example recipe. Your photo isn't sent anywhere." : 'Up to 4 photos of one recipe. They are sent to Claude to be read, and the app does not keep them.'}</p>
-        <button className="btn wide" disabled={!pages.length || busy} onClick={() => fetchIt('scan', { images: pages.map(p => ({ type: 'image/jpeg', data: p.split(',')[1] })) })}>{busy ? 'Reading the recipe…' : 'Read recipe'}</button></>}
+    {way === 'scan' && todo.length > 0 && <Frame key={pages.length + '-' + todo.length} file={todo[0]} use={p => { setPages([...pages, p]); setTodo(todo.slice(1)) }}
+      skip={bad => { if (bad) setErr("That photo couldn't be opened. Try taking it again."); setTodo(todo.slice(1)) }} />}
+    {way === 'scan' && !todo.length && <>
+      <div className="pages">{pages.map((p, k) => <button key={k} type="button" disabled={busy} aria-label={`Remove page ${k + 1}`} onClick={() => setPages(pages.filter((_, n) => n !== k))}><img src={p} alt={`Page ${k + 1}`} /><Icon n="x" s={16} /></button>)}
+        {pages.length < 4 && !busy && <label><input type="file" accept="image/*" multiple onChange={e => { setErr(''); setTodo([...e.target.files ?? []].slice(0, 4 - pages.length)); e.target.value = '' }} /><Icon n="camera" />{pages.length ? 'Add page' : 'Photo'}</label>}</div>
+      <p className="hint">{demo ? "In this preview a scan loads an example recipe. Your photo isn't sent anywhere." : `Up to 4 photos of one recipe. They are sent to ${scannedBy()} to be read, and the app does not keep them.`}</p>
+      <button className="btn wide" disabled={!pages.length || busy} onClick={() => fetchIt('scan', { images: pages.map(p => ({ type: 'image/jpeg', data: p.split(',')[1] })) })}>{busy ? 'Reading, up to a minute…' : 'Read recipe'}</button>
     </>}
     {err && <p className="err" role="alert">{err}</p>}
-    {way !== '' && !busy && <button className="btn quiet wide" onClick={back}>Other ways to add</button>}
+    {way !== '' && !busy && !todo.length && <button className="btn quiet wide" onClick={back}>Other ways to add</button>}
   </Sheet>
 }
 
@@ -105,7 +141,7 @@ export function EditRecipe({ id }: { id: string }) {
   return <div className="page">
     <nav className="bar"><button className="ico" aria-label="Back" onClick={() => { draft = null; history.length > 1 ? history.back() : go('recipes') }}><Icon n="back" /></button><h1>{old ? 'Edit recipe' : imported ? 'Check the recipe' : 'New recipe'}</h1></nav>
     <form className="form" onSubmit={e => { e.preventDefault(); save() }}>
-      {imported && <p className="demo">Check the amounts and steps against the original, then save.</p>}
+      {imported && <p className="demo">Check every amount against the original, then save. Small print can be misread.</p>}
       <label className="field">Name<input required value={r.title} onChange={e => up({ title: e.target.value })} /></label>
       <div className="two">
         <label className="field">Servings<input type="number" min="1" max="20" required value={r.serves || ''} onChange={e => up({ serves: +e.target.value })} /></label>

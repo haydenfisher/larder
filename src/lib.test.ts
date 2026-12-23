@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseIngredient as p, fmt, addToList, key, stepIngredients, stepTimers, scale, monday, addDays, aisleFor, clock, parseRecipeText } from './lib.ts'
+import { parseIngredient as p, fmt, addToList, key, stepIngredients, stepTimers, scale, monday, addDays, aisleFor, clock, parseRecipeText, upsertFood, foodId, aisleOf } from './lib.ts'
 
 test('parses amounts, units and notes', () => {
   assert.deepEqual(p('200 g plain flour, sifted'), { qty: 200, unit: 'g', name: 'plain flour', note: 'sifted' })
@@ -37,7 +37,7 @@ test('reads cooking steps', () => {
 test('dates and aisles', () => {
   assert.equal(monday('2026-12-27'), '2026-12-21')
   assert.equal(addDays('2026-12-31', 1), '2027-01-01')
-  assert.equal(aisleFor('Coconut milk'), 'Cupboard')
+  assert.equal(aisleFor('Coconut milk'), 'Tins, pasta and rice')
   assert.equal(aisleFor('Cherry tomatoes'), 'Fruit and veg')
 })
 test('every sample ingredient has an aisle', async () => {
@@ -57,4 +57,24 @@ test('copes with how real recipes are written', () => {
   assert.equal(p('1 c. à café de sel').unit, 'tsp')
   assert.equal(key('2 garlic cloves'.slice(2)), key('garlic'))
   assert.deepEqual(p('400g tin tomatoes').unit, 'g')
+})
+test('guesses aisles in English and French', () => {
+  const want: Record<string, string> = {
+    'Fruit and veg': 'Spring onions|Red peppers|2 sweet potatoes|Green beans|Pommes de terre|Poireaux|Lemon|Fresh ginger|Haricots verts|Garlic cloves',
+    Bakery: 'Bread rolls|Baguette|Pain de campagne|Garlic bread', 'Meat and fish': 'Chicken thighs|Beef mince|Jambon|Smoked salmon|Saucisses',
+    'Dairy and eggs': 'Eggs|Oeufs|Greek yoghurt|Crème fraîche|Beurre|Goats cheese', 'Tins, pasta and rice': 'Butter beans|Chopped tomatoes|Lait de coco|Basmati rice|Pâtes|Egg noodles',
+    'Oils, sauces and spices': 'Olive oil|Chicken stock|Tomato purée|Black pepper|Huile d\'olive|Chilli flakes|Soy sauce', Baking: 'Plain flour|Baking powder|Caster sugar|Farine',
+    'Breakfast and snacks': 'Peanut butter|Oats|Honey|Crisps|Confiture de fraises', Frozen: 'Frozen peas|Ice cream|Petits pois surgelés', Drinks: 'Orange juice|Jus de pomme|Red wine|Oat milk|Coffee',
+    Toiletries: 'Toothpaste|Shampoo', Household: 'Kitchen roll|Bin bags|Papier toilette|Dishwasher tablets',
+  }
+  const wrong = Object.entries(want).flatMap(([a, l]) => l.split('|').filter(n => aisleFor(n) !== a).map(n => `${n}: ${aisleFor(n)}, not ${a}`))
+  assert.deepEqual(wrong, [])
+})
+test('remembers an aisle the household chose', () => {
+  const foods = upsertFood([], 'Tofu', { aisle: 'Fruit and veg' })
+  assert.equal(aisleFor('fresh tofu', foods), 'Fruit and veg')
+  assert.equal(addToList([], [{ name: 'tofu', amounts: [] }], foods)[0].aisle, 'Fruit and veg')
+  assert.equal(aisleOf({ id: '1', name: 'Olive oil', amounts: [], aisle: 'Cupboard', done: false }, []), 'Oils, sauces and spices')
+  assert.match(foodId('Crème fraîche'), /^[\w-]{1,40}$/); assert.equal(foodId('Eggs'), foodId('large egg'))
+  assert.deepEqual(p('2 x 400g tins cannellini beans, drained'), { qty: 2, unit: 'tin', name: 'cannellini beans', note: 'drained' })
 })

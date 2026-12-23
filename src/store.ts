@@ -1,15 +1,15 @@
 import { useSyncExternalStore } from 'react'
-import { addToList, aisleFor, findStock, placeFor, uid, type Amount, type Level } from './lib.ts'
+import { addToList, aisleOf, findStock, foodId, isFood, placeFor, uid, upsertFood, type Amount, type Level } from './lib.ts'
 import { RECIPES, seed, type State } from './data.ts'
 import { apply, diff, enqueue, type Op, type Queued } from './sync.ts'
 
 // Changes show at once and are saved on the phone. In the shared app they also queue until the server confirms them.
 export const demo = __DEMO__
-const KEY = demo ? 'larder-v1' : 'two-spoons-v1', QUEUE = 'two-spoons-queue', SINCE = 'two-spoons-since'
+const KEY = demo ? 'larder-v1' : 'two-spoons-v1', QUEUE = 'two-spoons-queue', SINCE = 'two-spoons-since-2'
 const read = <T,>(k: string, or: () => T): T => { try { return JSON.parse(localStorage.getItem(k)!) ?? or() } catch { return or() } }
 const write = (k: string, v: unknown) => localStorage.setItem(k, JSON.stringify(v))
-const empty = (): State => ({ recipes: [], list: [], plan: [], stock: [] })
-let state = read(KEY, demo ? seed : empty)
+const empty = (): State => ({ recipes: [], list: [], plan: [], stock: [], foods: [] })
+let state: State = { ...empty(), ...read(KEY, demo ? seed : empty) } // fills in anything older versions lacked
 let toast: { msg: string; undo?: () => void; n: number } | null = null
 let n = 0, hide = 0
 const subs = new Set<() => void>()
@@ -17,7 +17,7 @@ const emit = () => subs.forEach(f => f())
 const sub = (f: () => void) => { subs.add(f); return () => { subs.delete(f) } }
 const save = () => write(KEY, state)
 save()
-addEventListener('storage', e => { if (e.key === KEY && e.newValue) { state = JSON.parse(e.newValue); emit() } })
+addEventListener('storage', e => { if (e.key === KEY && e.newValue) { state = { ...empty(), ...JSON.parse(e.newValue) }; emit() } })
 
 export const get = () => state
 export const useStore = () => useSyncExternalStore(sub, get)
@@ -41,9 +41,9 @@ export const addSamples = () => set({ recipes: [...state.recipes, ...RECIPES.fil
 
 // ---- connection to the shared household ----
 export type Net = 'starting' | 'login' | 'offline' | 'live' | 'setup'
-let net: Net = 'starting', canScan = false
+let net: Net = 'starting', scanner = 'Cloudflare'
 export const useNet = () => useSyncExternalStore(sub, () => net)
-export const scanReady = () => canScan
+export const scannedBy = () => scanner
 const setNet = (x: Net) => { if (net !== x) { net = x; emit() } }
 const queue = (): Queued[] => read(QUEUE, () => [])
 export const unsent = () => queue().length
@@ -57,7 +57,7 @@ function flush() {
 function receive(e: MessageEvent) {
   if (e.data === 'pong') { clearTimeout(pong); return }
   const m = JSON.parse(e.data) as { t: string; ops?: Op[]; ks?: string[]; seq?: number; fresh?: boolean }
-  if (m.fresh) state = empty()
+  if (m.fresh) state = apply(empty(), queue())
   if (m.t === 'ops') {
     const mine = queue() // a record with an unsent change here keeps that change
     state = apply(state, m.ops!.filter(o => !mine.some(q => q.c === o.c && q.id === o.id))); save()
@@ -80,7 +80,7 @@ export async function connect() {
     if (r.status === 401) return setNet('login')
     if (r.status === 503) return setNet('setup')
     if (!r.ok) throw 0
-    canScan = (await r.json()).scan
+    scanner = (await r.json()).reader ?? scanner
     const s = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/sync`)
     ready = false
     s.onopen = () => s.send(JSON.stringify({ t: 'hello', since: read(SINCE, () => 0) }))
@@ -126,7 +126,7 @@ export async function importRecipe(kind: 'link' | 'scan', body: unknown): Promis
 
 export function addItems(items: { name: string; amounts: Amount[] }[], quiet = false) {
   if (!items.length) return
-  set({ list: addToList(state.list, items) }, quiet ? undefined : `${items.length === 1 ? items[0].name : items.length + ' items'} added to the list`)
+  set({ list: addToList(state.list, items, state.foods) }, quiet ? undefined : `${items.length === 1 ? items[0].name : items.length + ' items'} added to the list`)
 }
 
 /** Changing a level also puts a staple on the list once it runs low. */
@@ -134,20 +134,22 @@ export function setLevels(changes: Record<string, Level>, done?: string) {
   const stock = state.stock.map(s => changes[s.id] ? { ...s, level: changes[s.id], useBy: changes[s.id] === 'out' ? undefined : s.useBy } : s)
   const need = state.stock.filter(s => s.staple && s.level === 'plenty' && changes[s.id] && changes[s.id] !== 'plenty')
   const msg = need.length ? `${need.map(s => s.name).join(', ')} added to the list` : done
-  set({ stock, list: addToList(state.list, need.map(s => ({ name: s.name, amounts: [] }))) }, msg)
+  set({ stock, list: addToList(state.list, need.map(s => ({ name: s.name, amounts: [] })), state.foods) }, msg)
 }
 
 /** Move ticked shopping into the kitchen. Household items are just cleared. */
 export function putAway() {
   const done = state.list.filter(i => i.done)
-  const food = done.filter(i => i.aisle !== 'Household')
+  const food = done.filter(i => isFood(aisleOf(i, state.foods)))
   let stock = [...state.stock]
   for (const i of food) {
     const s = findStock(stock, i.name)
     stock = s ? stock.map(x => x.id === s.id ? { ...x, level: 'plenty' as const, useBy: undefined } : x)
-      : [...stock, { id: uid(), name: i.name, place: placeFor(i.aisle ?? aisleFor(i.name)), level: 'plenty', staple: false }]
+      : [...stock, { id: uid(), name: i.name, place: placeFor(aisleOf(i, state.foods)), level: 'plenty', staple: false }]
   }
-  set({ stock, list: state.list.filter(i => !i.done) }, food.length ? `${food.length} put away in the kitchen` : 'Ticked items cleared')
+  let foods = state.foods // count what is bought, to suggest weekly items
+  for (const i of done) foods = upsertFood(foods, i.name, { bought: (foods.find(f => f.id === foodId(i.name))?.bought ?? 0) + 1 })
+  set({ stock, foods, list: state.list.filter(i => !i.done) }, food.length ? `${food.length} put away in the kitchen` : 'Ticked items cleared')
 }
 
 // ---- timers: kept by end time, so they stay right if the phone sleeps ----

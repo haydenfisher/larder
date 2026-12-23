@@ -1,4 +1,4 @@
-import { addDays, addToList, monday, parseIngredient, today, uid, type Level, type Meal, type Recipe, type Stock } from './lib.ts'
+import { addDays, addToList, monday, parseIngredient, today, uid, upsertFood, type Food, type Level, type Meal, type Recipe, type Stock } from './lib.ts'
 
 const r = (id: string, art: number, title: string, serves: number, mins: number, tags: string[], ings: string, steps: string[], extra: Partial<Recipe> = {}): Recipe =>
   ({ id, art, title, serves, mins, tags, ings: ings.split('\n').map(s => s.trim()).filter(Boolean), steps, source: 'Sample recipe', notes: '', fav: false, ...extra })
@@ -119,7 +119,7 @@ export const IMPORTS: Record<'link' | 'scan', Recipe> = {
     'Add the potatoes and stock. Simmer for 20 minutes, until very tender.', 'Blend until smooth, stir in the cream and season to taste.'], { source: 'Example cookbook scan' }),
 }
 
-export type State = { recipes: Recipe[]; list: ReturnType<typeof addToList>; plan: Meal[]; stock: Stock[] }
+export type State = { recipes: Recipe[]; list: ReturnType<typeof addToList>; plan: Meal[]; stock: Stock[]; foods: Food[] }
 
 export function seed(): State {
   const t = today(), mon = monday(t)
@@ -130,8 +130,10 @@ export function seed(): State {
   const list = addToList([], ['6 eggs', '1 baguette', '2 lemons', '250 g mushrooms', '2 salmon fillets', '2 pak choi', '1 tin coconut milk', 'Kitchen roll', '1 l milk']
     .map(parseIngredient).map(i => ({ name: i.name, amounts: [{ qty: i.qty, unit: i.unit }] })))
   list[1].done = true
+  const foods = ['2 l milk', '6 eggs', '1 loaf bread', '6 bananas', '4 yoghurts', '1 pack coffee'].map(parseIngredient)
+    .reduce<Food[]>((f, i) => upsertFood(f, i.name[0].toUpperCase() + i.name.slice(1), { weekly: [{ qty: i.qty, unit: i.unit }] }), [])
   return {
-    recipes: RECIPES, list,
+    recipes: RECIPES, list, foods,
     plan: [meal(0, 'stew'), meal(1, 'noodles'), meal(2, 'risotto'), meal(3, 'traybake'), meal(4, undefined, 'Leftovers'), meal(5, 'pasta'), meal(6, 'pancakes'), meal(6, 'dal'), meal(7, 'greens'), meal(9, 'stew')],
     stock: [
       s('Spinach', 'Fridge', 'plenty', 1), s('Feta', 'Fridge', 'plenty', 3), s('Parmesan', 'Fridge', 'plenty', 24, true), s('Butter', 'Fridge', 'low', 16, true),

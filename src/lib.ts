@@ -45,6 +45,8 @@ export function parseIngredient(line: string): Ingredient {
   let s = line.trim().replace(/^[-•*]\s*/, '')
     .replace(/(?:cuill(?:è|e)res?|c\.?)\s*(?:à|a)\s*(?:soupe|s\b\.?)/i, 'tbsp').replace(/(?:cuill(?:è|e)res?|c\.?)\s*(?:à|a)\s*(?:café|c\b\.?)/i, 'tsp')
   let qty: number | null = null, unit = ''
+  const packs = s.match(/^(\d+)\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:g|kg|ml|cl|l)\b\s*/i)
+  if (packs) s = `${packs[1]} ${s.slice(packs[0].length)}`
   const N = '(?:\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d+(?:[.,]\\d+)?\\s*[½¼¾⅓⅔]?|[½¼¾⅓⅔])'
   const m = s.match(new RegExp(`^(${N})(?:\\s*(?:-|–|to)\\s*(${N}))?\\s*`))
   if (m) { qty = num(m[2] ?? m[1]); s = s.slice(m[0].length) } // a range buys the larger amount
@@ -95,11 +97,11 @@ export const key = (name: string) => {
   return (w.length ? w : all).join(' ')
 }
 
-export function addToList(list: ListItem[], add: { name: string; amounts: Amount[] }[]): ListItem[] {
+export function addToList(list: ListItem[], add: { name: string; amounts: Amount[] }[], foods: Food[] = []): ListItem[] {
   const out = list.map(i => ({ ...i, amounts: i.amounts.map(a => ({ ...a })) }))
   for (const { name, amounts } of add) {
     let it = out.find(i => !i.done && key(i.name) === key(name))
-    if (!it) out.push(it = { id: uid(), name: name[0].toUpperCase() + name.slice(1), amounts: [], aisle: aisleFor(name), done: false })
+    if (!it) out.push(it = { id: uid(), name: name[0].toUpperCase() + name.slice(1), amounts: [], aisle: aisleFor(name, foods), done: false })
     for (const a of amounts) {
       if (a.qty === null) continue
       const same = it.amounts.find(x => x.unit === a.unit)
@@ -140,24 +142,62 @@ export const clock = (s: number) => {
 }
 
 // ---- shop and kitchen ----
-export const AISLES = ['Fruit and veg', 'Meat and fish', 'Dairy and eggs', 'Bakery', 'Cupboard', 'Frozen', 'Drinks', 'Household', 'Other']
+export const AISLES = ['Fruit and veg', 'Bakery', 'Meat and fish', 'Dairy and eggs', 'Tins, pasta and rice', 'Oils, sauces and spices', 'Baking', 'Breakfast and snacks', 'Frozen', 'Drinks', 'Toiletries', 'Household', 'Other']
 export const PLACES = ['Fridge', 'Freezer', 'Cupboard']
-const GUESS: [string, string][] = [
-  ['Frozen', 'frozen ice'],
-  ['Household', 'soap detergent foil bleach sponge shampoo toothpaste toilet kitchen roll bag tablet'],
-  ['Cupboard', 'tin tinned oregano olive almond peanut powder curry spice sesame syrup jam chocolate stock paste sauce oil vinegar coconut lentil bean chickpea noodle spaghetti pasta rigatoni rice flour sugar honey salt cumin turmeric paprika cinnamon seed baking oat mustard soy cereal nut passata'],
-  ['Meat and fish', 'chicken beef pork lamb sausage bacon ham salmon cod tuna prawn fish mince turkey lardon'],
-  ['Dairy and eggs', 'milk butter cheese parmesan feta mozzarella yoghurt yogurt cream egg comté'],
-  ['Bakery', 'bread baguette bun wrap pitta croissant loaf brioche'],
-  ['Drinks', 'wine beer juice coffee tea lemonade cider'],
-  ['Fruit and veg', 'tomato onion garlic potato carrot lemon lime apple banana spinach courgette mushroom pepper chilli fennel leek celery cucumber lettuce avocado ginger parsley basil coriander thyme rosemary dill mint kale broccoli aubergine berry blueberry orange pear shallot salad pak choi'],
-]
-export const aisleFor = (name: string) => {
-  const w = words(name)
-  return GUESS.find(([, k]) => { const ks = k.split(' '); return w.some(x => ks.includes(x)) })?.[0] ?? 'Other'
+
+/** What the household has taught the app about a food: its aisle, whether it is a weekly buy, how often it is bought. */
+export type Food = { id: string; name: string; aisle?: string; weekly?: Amount[] | null; bought?: number }
+export const foodId = (name: string) => key(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').slice(0, 40) || 'x'
+export const upsertFood = (foods: Food[], name: string, change: Partial<Food>): Food[] => {
+  const id = foodId(name), old = foods.find(f => f.id === id)
+  return old ? foods.map(f => f === old ? { ...f, ...change } : f) : [...foods, { id, name, ...change }]
 }
+
+// Phrases that would mislead a word-by-word guess come first.
+const PHRASES: [RegExp, string][] = [
+  [/\b(frozen|surgel\S*|congel\S*|ice cream|ice lolly|ice cubes?|sorbet|glaces?|fish fingers?|oven chips)\b/i, 'Frozen'],
+  [/\b(kitchen roll|toilet (roll|paper)|bin (bag|liner)s?|washing up|washing[- ]powder|dishwasher|cling ?film|baking (paper|parchment)|cat (food|litter)|dog food|papier (toilette|cuisson)|essuie[- ]tout|sacs? poubelle|liquide vaisselle|light bulbs?)\b/i, 'Household'],
+  [/\b(peanut butter|almond butter|granola bars?|cereal bars?|rice cakes?|tortilla chips|beurre de cacahu\S*)\b/i, 'Breakfast and snacks'],
+  [/\b(coconut (milk|cream)|lait de coco|chopped tomatoes|tinned|canned|en conserve|butter beans?|kidney beans?|baked beans?|black beans?|tomates concassées|egg noodles|rice noodles)\b/i, 'Tins, pasta and rice'],
+  [/\b(tomato (pur[ée]e|paste|ketchup)|garlic (powder|granules)|chill?i (flakes|powder|oil|sauce)|black pepper|white pepper|ground \w+|dried (herbs?|oregano|thyme|basil|mint|chill?i\w*)|(fish|oyster|soy) sauce|curry (paste|powder)|(vegetable|chicken|beef|fish) stock|stock cubes?|bouillon|onion powder|sesame (oil|seeds?)|maple syrup|lemon juice bottle|sauce tomate)\b/i, 'Oils, sauces and spices'],
+  [/\b(vanilla|baking powder|bicarbonate|bicarb|cream of tartar|dark chocolate|cocoa|ground almonds|icing sugar|sucre glace|condensed milk|evaporated milk|levure|fécule)\b/i, 'Baking'],
+  [/\b(orange juice|apple juice|tomato juice|jus d\S*|oat milk|soya? milk|almond milk|rice milk|ginger beer|sparkling water|eau gazeuse|herbal tea)\b/i, 'Drinks'],
+  [/\b(crème fraîche|creme fraiche|sour cream|cream cheese|cottage cheese|fromage (blanc|râpé|frais)|petits[- ]suisses)\b/i, 'Dairy and eggs'],
+  [/\b(sweet potato\w*|spring onions?|pommes? de terre|bell peppers?|red peppers?|green peppers?|yellow peppers?|green beans?|haricots verts|broad beans?|runner beans?|bean ?sprouts?|butternut|garlic( cloves?)?$|cloves? (of )?garlic|corn on the cob|fresh (herbs?|ginger)|pak choi|bok choy)\b/i, 'Fruit and veg'],
+  [/\b(crab sticks?|smoked salmon|saumon fumé|minced? (beef|pork|lamb)|viande hachée|stewing steak)\b/i, 'Meat and fish'],
+]
+const WORDS: Record<string, string> = {}
+for (const [aisle, list] of Object.entries({
+  'Fruit and veg': 'tomato onion garlic potato carrot lemon lime apple banana spinach courgette zucchini mushroom pepper chilli fennel leek celery celeriac cucumber lettuce avocado ginger parsley basil coriander cilantro thyme rosemary dill mint chive sage tarragon kale broccoli cauliflower cabbage aubergine eggplant berry blueberry strawberry raspberry blackberry cherry grape orange clementine satsuma mandarin grapefruit pear peach nectarine plum apricot mango pineapple melon watermelon kiwi fig pomegranate papaya rhubarb shallot salad rocket watercress radish beetroot turnip parsnip swede squash pumpkin asparagus artichoke pea mangetout sprout endive chicory herb fruit vegetable veg scallion lemongrass tomate oignon ail carotte citron pomme banane épinard champignon poivron fenouil poireau poireaux céleri concombre laitue salade avocat gingembre persil basilic coriandre thym romarin menthe chou brocoli courge potiron fraise framboise myrtille cerise raisin poire pêche prune abricot mangue ananas échalote radis betterave navet asperge herbe légume roquette mâche',
+  Bakery: 'bread baguette bun roll wrap pitta pita croissant loaf brioche bagel naan crumpet muffin focaccia ciabatta sourdough tortilla flatbread scone pastry pain viennoiserie',
+  'Meat and fish': 'chicken beef pork lamb sausage bacon ham salmon cod tuna prawn shrimp fish mince turkey lardon steak duck veal chorizo salami prosciutto pancetta trout haddock mackerel sardine mussel squid crab burger meatball thigh drumstick poulet boeuf bœuf porc agneau saucisse jambon saumon cabillaud thon crevette poisson dinde canard veau steak merguez saucisson moule truite lieu',
+  'Dairy and eggs': 'milk butter margarine cheese cheddar parmesan feta mozzarella halloumi ricotta mascarpone brie camembert pecorino gruyère gruyere emmental comté comte reblochon roquefort raclette yoghurt yogurt cream egg kefir skyr tofu hummus houmous lait beurre fromage yaourt crème oeuf œuf',
+  'Tins, pasta and rice': 'tin can noodle spaghetti pasta penne rigatoni fusilli macaroni lasagne linguine tagliatelle orzo gnocchi rice risotto couscous quinoa bulgur barley polenta lentil bean chickpea sweetcorn passata soup pâte riz lentille haricot semoule boulgour maïs soupe conserve nouille',
+  'Oils, sauces and spices': 'oil vinegar sauce ketchup mayonnaise mayo mustard pesto salsa gravy stock paste spice salt cumin turmeric paprika cinnamon nutmeg oregano bay cardamom clove saffron harissa tahini miso sriracha tabasco soy olive caper gherkin pickle chutney seasoning marinade dressing peppercorn huile vinaigre moutarde sel poivre épice cannelle curcuma muscade laurier bouillon cornichon câpre safran',
+  Baking: 'flour sugar yeast baking cornflour cornstarch marzipan icing sprinkle gelatine almond walnut pecan hazelnut raisin sultana currant date syrup treacle molasses farine sucre amande noix noisette',
+  'Breakfast and snacks': 'cereal oat porridge muesli granola honey jam marmalade nutella crisp cracker biscuit cookie chocolate sweet nut cashew pistachio peanut popcorn pretzel snack cornflake céréale avoine miel confiture chips gâteau chocolat bonbon cacahuète',
+  Drinks: 'wine beer juice coffee tea lemonade cider cola coke water squash gin vodka rum whisky whiskey tonic champagne prosecco smoothie vin bière jus café thé eau cidre sirop',
+  Toiletries: 'shampoo conditioner toothpaste toothbrush deodorant razor shower moisturiser sunscreen tampon plaster paracetamol ibuprofen nappy tissue floss cotton shampooing dentifrice déodorant rasoir couche mouchoir',
+  Household: 'soap detergent foil bleach sponge battery candle bulb kitchen bag cleaner softener glove cloth liner napkin matches savon lessive éponge javel pile bougie serviette aluminium',
+})) for (const w of list.split(' ')) WORDS[w] ??= aisle
+
+/** Best guess from the words, unless the household has already said where it goes. */
+export function aisleFor(name: string, foods: Food[] = []): string {
+  const known = foods.find(f => f.id === foodId(name))?.aisle
+  if (known && AISLES.includes(known)) return known
+  const phrase = PHRASES.find(([r]) => r.test(name))
+  if (phrase) return phrase[1]
+  const w = words(name.replace(/\([^)]*\)/g, '')), lower = name.toLowerCase()
+  // English names end with the food ("chicken stock"); French ones start with it ("jus de pomme").
+  const order = /\s(de|du|des|à|au|aux)\s|\s[dl]['’]/.test(lower) ? w : [...w].reverse()
+  for (const x of order) { const a = WORDS[x] ?? WORDS[x.replace(/s$/, '')]; if (a) return a }
+  return 'Other'
+}
+/** Older lists used broader aisles; place those items again. */
+export const aisleOf = (i: ListItem, foods: Food[]) => AISLES.includes(i.aisle) ? i.aisle : aisleFor(i.name, foods)
 export const placeFor = (aisle: string) =>
   aisle === 'Frozen' ? 'Freezer' : ['Fruit and veg', 'Meat and fish', 'Dairy and eggs'].includes(aisle) ? 'Fridge' : 'Cupboard'
+export const isFood = (aisle: string) => aisle !== 'Household' && aisle !== 'Toiletries'
 
 // ---- recipes pasted as text ----
 export type Draft = { title: string; serves: number; mins: number; tags: string[]; ings: string[]; steps: string[]; source: string }

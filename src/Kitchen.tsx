@@ -36,7 +36,7 @@ export function Kitchen() {
 }
 
 function EditStock({ s, close }: { s: Stock; close: () => void }) {
-  const { stock, list } = useStore()
+  const { stock, list, foods } = useStore()
   const [v, setV] = useState(s), [moved, setMoved] = useState(false)
   const up = (c: Partial<Stock>) => setV({ ...v, ...c })
   const save = () => {
@@ -46,7 +46,7 @@ function EditStock({ s, close }: { s: Stock; close: () => void }) {
     close()
   }
   return <Sheet title={s.id ? s.name : 'Add food'} onClose={close}><form onSubmit={e => { e.preventDefault(); save() }}>
-    <label className="field">Name<input required value={v.name} autoFocus={!s.id} onChange={e => up({ name: e.target.value, ...(!s.id && !moved ? { place: placeFor(aisleFor(e.target.value)) } : {}) })} /></label>
+    <label className="field">Name<input required value={v.name} autoFocus={!s.id} onChange={e => up({ name: e.target.value, ...(!s.id && !moved ? { place: placeFor(aisleFor(e.target.value, foods)) } : {}) })} /></label>
     <div className="field">Where<Pick label="Where" options={PLACES} value={v.place} set={p => { setMoved(true); up({ place: p }) }} /></div>
     <div className="field">How much<Pick label="How much" options={LEVELS} value={v.level} set={l => up({ level: l })} /></div>
     <label className="field">Use by (optional)<input type="date" value={v.useBy ?? ''} onChange={e => up({ useBy: e.target.value })} /></label>

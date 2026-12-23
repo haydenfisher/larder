@@ -13,10 +13,10 @@ There are two builds:
 npx wrangler login
 npm run deploy
 npx wrangler secret put HOUSEHOLD_CODE      # 10+ characters; both phones sign in with it
-npx wrangler secret put ANTHROPIC_API_KEY   # optional: photo scanning, and links without recipe data
+npx wrangler secret put ANTHROPIC_API_KEY   # optional: scan with Claude instead of the free readers
 ```
 
-Changing `HOUSEHOLD_CODE` signs every phone out. Photo scanning uses the model in `wrangler.jsonc` and stops at 40 a day.
+Changing `HOUSEHOLD_CODE` signs every phone out. Photo scanning uses Cloudflare's free daily AI allowance, or Claude if a key is set, and stops at 40 a day.
 
 To run it locally, put `HOUSEHOLD_CODE=...` in `.dev.vars` (never committed), then `npm start`.
 
