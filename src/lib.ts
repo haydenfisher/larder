@@ -1,9 +1,10 @@
 // Pure helpers: no DOM, no React. Covered by lib.test.ts.
+import type { Look } from './look.ts'
 export type Amount = { qty: number | null; unit: string }
 export type Ingredient = Amount & { name: string; note: string }
 export type Recipe = {
   id: string; title: string; serves: number; mins: number; tags: string[]
-  ings: string[]; steps: string[]; source: string; notes: string; fav: boolean; art: number; cooked?: string
+  ings: string[]; steps: string[]; source: string; notes: string; fav: boolean; art: number; look?: Look; cooked?: string
 }
 export type ListItem = { id: string; name: string; amounts: Amount[]; aisle: string; done: boolean }
 export type Meal = { id: string; date: string; recipeId?: string; text?: string; servings: number }
@@ -112,11 +113,30 @@ export function addToList(list: ListItem[], add: { name: string; amounts: Amount
 }
 
 export const findStock = (stock: Stock[], name: string) => stock.find(s => key(s.name) === key(name))
+// "Red onions" at home will do for "onion" in a recipe, but red pepper is not black pepper.
+const VARIETY = new Set('red yellow green brown baby leaf flat unwaxed greek natural light mature sea semi skimmed smoked cherry plum vine golden british fine thick cut loose tinned canned tin'.split(' '))
+const KEEP = new Set('pepper wine lentil cabbage bean vinegar curry rice sugar flour chocolate chilli salmon miso'.split(' '))
+const broad = (name: string) => { const w = key(name).split(' '), v = w.filter(x => !VARIETY.has(x)); return v.length && !v.some(x => KEEP.has(x)) ? v.join(' ') : w.join(' ') }
+/** The food at home that would do for this ingredient. */
+export const inKitchen = (stock: Stock[], name: string) => findStock(stock, name) ?? stock.find(s => broad(s.name) === broad(name))
+const BASIC = /^(water|(sea )?salt( flake)?|(black |white )?pepper|(sea )?salt (black |white )?pepper)$/
+/** Water, salt and pepper are assumed unless marked as out. */
 export const have = (stock: Stock[], name: string) => {
-  const s = findStock(stock, name)
-  return key(name) === 'water' || (!!s && s.level !== 'out')
+  const s = inKitchen(stock, name)
+  return s ? s.level !== 'out' : BASIC.test(key(name))
 }
 export const missing = (r: Recipe, stock: Stock[]) => r.ings.map(parseIngredient).filter(i => !have(stock, i.name))
+
+export type Idea = { r: Recipe; need: string[]; uses: Stock[] }
+/** Recipes worth cooking with what is at home: fewest things to buy first, helped along by food that needs using. */
+export function canMake(recipes: Recipe[], stock: Stock[]): Idea[] {
+  const soon = stock.filter(s => s.useBy && s.level !== 'out' && daysUntil(s.useBy) <= 4)
+  const score = (i: Idea) => i.need.length - Math.min(i.uses.length, 2) * .75
+  return recipes.map(r => {
+    const ings = r.ings.map(l => parseIngredient(l).name).filter(Boolean)
+    return { r, all: ings.length, need: [...new Set(ings.filter(n => !have(stock, n)))], uses: soon.filter(s => ings.some(n => inKitchen([s], n))) }
+  }).filter(i => i.all > 0 && i.need.length <= 4 && i.need.length < i.all / 2 + .01).sort((a, b) => score(a) - score(b) || a.r.mins - b.r.mins)
+}
 
 // ---- cooking steps ----
 /** Which of the recipe's ingredients does this step mention? */

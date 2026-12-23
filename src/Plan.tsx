@@ -25,7 +25,7 @@ export function Plan() {
     <main><ol className="plan">{days.map(d => <li key={d} className={d === today() ? 'now' : d < today() ? 'past' : ''}>
       <div className="date"><b>{f(d, { weekday: 'short' })}</b><span>{f(d, { day: 'numeric' })}</span></div>
       <div className="meals">{plan.filter(m => m.date === d).map(m => { const r = rec(m); return <button key={m.id} className="meal" onClick={() => setEdit(m.id)}>
-        {r ? <i style={{ background: dishBg(r.art) }}><Dish art={r.art} /></i> : <i className="txt"><Icon n="pen" s={20} /></i>}
+        {r ? <i style={{ background: dishBg(r) }}><Dish of={r} /></i> : <i className="txt"><Icon n="pen" s={20} /></i>}
         <span><b>{r?.title ?? m.text}</b>{r && <small>{r.mins} min, {m.servings} servings</small>}</span></button> })}
         <button className="addmeal" onClick={() => setAdd(d)}><Icon n="plus" s={18} />Add{plan.some(m => m.date === d) ? '' : ' a meal'}</button></div>
     </li>)}</ol></main>
@@ -48,6 +48,6 @@ function AddMeal({ date, close }: { date: string; close: () => void }) {
   return <Sheet title={f(date, { weekday: 'long', day: 'numeric', month: 'long' })} onClose={close}>
     <label className="field">Search recipes, or type anything<input value={q} onChange={e => setQ(e.target.value)} placeholder="e.g. Dinner at Mum's" /></label>
     {q.trim() && <button className="btn quiet wide" onClick={() => put({ text: q.trim() })}>Add "{q.trim()}" as a note</button>}
-    <div className="found">{hits.map(r => <button key={r.id} className="meal" onClick={() => put({ recipeId: r.id, servings: r.serves })}><i style={{ background: dishBg(r.art) }}><Dish art={r.art} /></i><span><b>{r.title}</b><small>{r.mins} min</small></span></button>)}</div>
+    <div className="found">{hits.map(r => <button key={r.id} className="meal" onClick={() => put({ recipeId: r.id, servings: r.serves })}><i style={{ background: dishBg(r) }}><Dish of={r} /></i><span><b>{r.title}</b><small>{r.mins} min</small></span></button>)}</div>
   </Sheet>
 }

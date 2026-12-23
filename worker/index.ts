@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { validOps } from '../src/sync.ts'
-import { ImportError, readFree, readRecipe, type Photo } from './claude.ts'
+import { ImportError, readFree, readKitchen, readLook, readRecipe, type Photo, type Reader } from './claude.ts'
 import { fromHtml, pageText } from './recipe.ts'
 
 type Env = { HOUSEHOLD: DurableObjectNamespace<Household>; HOUSEHOLD_CODE?: string; ANTHROPIC_API_KEY?: string; SCAN_MODEL: string; AI: Ai; ASSETS: Fetcher }
@@ -42,6 +42,8 @@ export class Household extends DurableObject<Env> {
     }
     if (path === '/api/import/link' && req.method === 'POST') return this.importing(() => this.link(req, url.host))
     if (path === '/api/import/scan' && req.method === 'POST') return this.importing(() => this.scan(req))
+    if (path === '/api/import/kitchen' && req.method === 'POST') return this.importing(async () => { const { photos } = await this.photos(req); return json({ items: await readKitchen(this.free(), photos) }) })
+    if (path === '/api/import/drawing' && req.method === 'POST') return this.importing(async () => { const { photos, title, ings } = await this.photos(req); return json({ look: await readLook(this.free(), photos[0], title, ings) }) })
     return json({ error: 'Not found' }, 404)
   }
 
@@ -121,10 +123,12 @@ export class Household extends DurableObject<Env> {
       console.error(e); return json({ error: 'Something went wrong. Try again.' }, 500)
     }
   }
+  limit() { if (!this.allow('scan', IMPORTS_PER_DAY, 864e5)) throw new ImportError("That's the limit for today. Try again tomorrow.") }
+  free() { this.limit(); return this.env.AI as unknown as Reader }
   /** Claude if there is a key, otherwise Cloudflare's free allowance. */
   read(photos: Photo[], ask: string, source: string) {
-    if (!this.allow('scan', IMPORTS_PER_DAY, 864e5)) throw new ImportError("That's the limit for today. Try again tomorrow.")
-    if (!this.env.ANTHROPIC_API_KEY) return readFree(this.env.AI as unknown as Parameters<typeof readFree>[0], photos, ask, source)
+    if (!this.env.ANTHROPIC_API_KEY) return readFree(this.free(), photos, ask, source)
+    this.limit()
     return readRecipe(this.env.ANTHROPIC_API_KEY, this.env.SCAN_MODEL, [...photos.map(p => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: p.type as typeof TYPES[number], data: p.data } })), { type: 'text', text: ask }], source)
   }
   async link(req: Request, self: string) {
@@ -146,11 +150,15 @@ export class Household extends DurableObject<Env> {
     if (text.length > 120_000) throw new ImportError('No recipe data on that page. Copy its text and use Paste text instead.')
     return json({ recipe: await this.read([], `<page>\n${text}\n</page>\n\nCopy the recipe from this web page.`, source) })
   }
-  async scan(req: Request) {
+  async photos(req: Request): Promise<{ photos: Photo[]; title: string; ings: string }> {
     if (+(req.headers.get('content-length') ?? 0) > MAX_SCAN) throw new ImportError('Those photos are too large.')
-    const { images } = await req.json<{ images?: { type: string; data: string }[] }>().catch(() => ({ images: undefined }))
+    const { images, title, ings } = await req.json<{ images?: Photo[]; title?: unknown; ings?: unknown }>().catch(() => ({ images: undefined, title: '', ings: '' }))
     if (!Array.isArray(images) || !images.length || images.length > 4) throw new ImportError('Add between 1 and 4 photos.')
     for (const i of images) if (!TYPES.some(t => t === i?.type) || typeof i.data !== 'string') throw new ImportError("That photo type isn't supported.")
-    return json({ recipe: await this.read(images.map(({ type, data }) => ({ type, data })), 'Copy the recipe from this cookbook.', 'Cookbook scan') })
+    return { photos: images.map(({ type, data }) => ({ type, data })), title: typeof title === 'string' ? title : '', ings: typeof ings === 'string' ? ings : '' }
+  }
+  async scan(req: Request) {
+    const { photos } = await this.photos(req)
+    return json({ recipe: await this.read(photos, 'Copy the recipe from this cookbook.', 'Cookbook scan') })
   }
 }

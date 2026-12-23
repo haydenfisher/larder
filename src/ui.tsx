@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { clock } from './lib.ts'
+import type { Bit, Look } from './look.ts'
 import { stopTimer, useTimers } from './store.ts'
 
 const PATHS: Record<string, string> = {
@@ -22,7 +23,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close() }, [])
   return <dialog ref={ref} className="sheet" aria-label={title} onCancel={e => { e.preventDefault(); onClose() }} onClick={e => { if (e.target === ref.current) onClose() }}>
     <div className="sheet-in">
-      <header><h2>{title}</h2><button className="ico" aria-label="Close" onClick={onClose}><Icon n="x" /></button></header>
+      <header><h2>{title}</h2><button type="button" className="ico" aria-label="Close" onClick={onClose}><Icon n="x" /></button></header>
       {children}
     </div>
   </dialog>
@@ -35,7 +36,7 @@ export const Stepper = ({ value, set, label }: { value: number; set: (n: number)
   <div className="stepper" role="group" aria-label={label}>
     <button aria-label="Fewer servings" disabled={value <= 1} onClick={() => set(value - 1)}>−</button>
     <output>{value} {value === 1 ? 'serving' : 'servings'}</output>
-    <button aria-label="More servings" disabled={value >= 20} onClick={() => set(value + 1)}>+</button>
+    <button aria-label="More servings" disabled={value >= 100} onClick={() => set(value + 1)}>+</button>
   </div>
 
 export function Pick<T extends string>({ options, value, set, label }: { options: readonly (T | [T, string])[]; value: T; set: (v: T) => void; label: string }) {
@@ -57,8 +58,7 @@ export function Timers() {
 }
 
 // ---- dish pictures, drawn from a small spec so every recipe gets one ----
-type Bit = [shape: 'disc' | 'leaf' | 'stick' | 'ring' | 'wedge' | 'bean' | 'slab', color: string, n: number, size: number]
-const DISHES: { bg: string; plate: string; base: string; bits: Bit[] }[] = [
+const DISHES: Look[] = [
   { bg: '#eed9ae', plate: '#fff', base: '#c4583f', bits: [['bean', '#fbeed0', 13, 13], ['leaf', '#4c8560', 8, 12], ['disc', '#fff', 9, 4]] },
   { bg: '#a9c3b0', plate: '#fff', base: '#f3dfae', bits: [['wedge', '#ecc266', 8, 17], ['slab', '#c9742b', 5, 21], ['ring', '#94506f', 5, 9], ['disc', '#7f9a35', 7, 5]] },
   { bg: '#ead0cb', plate: '#5f7f95', base: '#f4e6c4', bits: [['wedge', '#9a6240', 13, 12], ['disc', '#fff8e4', 14, 3], ['leaf', '#3d8f4d', 6, 8]] },
@@ -76,18 +76,21 @@ const shape = (s: Bit[0], c: string, z: number) => {
     case 'stick': return <><rect x={-z / 2} y={-z * .16} width={z} height={z * .32} rx={z * .1} fill={c} /><path d={`M${-z * .4} 0H${z * .4}`} stroke="#000" strokeOpacity=".13" strokeWidth="1.500" /></>
     case 'wedge': return <><path d={`M${-z} 0A${z} ${z} 0 0 1 ${z} 0Q0 ${z * .55} ${-z} 0Z`} fill={c} /><path d={`M${-z * .7} ${-z * .1}A${z * .7} ${z * .7} 0 0 1 ${z * .7} ${-z * .1}`} stroke="#fff" strokeOpacity=".5" strokeWidth="1.500" fill="none" /></>
     case 'bean': return <><ellipse rx={z} ry={z * .62} fill={c} /><path d={`M${-z * .5} ${-z * .18}Q0 ${-z * .5} ${z * .5} ${-z * .18}`} stroke="#fff" strokeOpacity=".7" strokeWidth="1.500" fill="none" /></>
+    case 'chunk': return <><path d={`M${-z} ${-z * .2}Q${-z * .7} ${-z} ${z * .1} ${-z * .8}T${z} ${-z * .1}Q${z * .8} ${z * .8} 0 ${z * .75}T${-z} ${-z * .2}Z`} fill={c} /><path d={`M${-z * .5} ${-z * .3}Q${-z * .2} ${-z * .6} ${z * .3} ${-z * .45}`} stroke="#fff" strokeOpacity=".4" strokeWidth={Math.max(1, z * .13)} fill="none" strokeLinecap="round" /></>
+    case 'strand': return <path d={`M${-z} 0C${-z * .5} ${-z * .8} ${-z * .1} ${z * .8} ${z * .3} 0S${z * .8} ${-z * .4} ${z} ${z * .2}`} stroke={c} strokeWidth={Math.max(1.8, z * .15)} fill="none" strokeLinecap="round" />
+    case 'grain': return <ellipse rx={z} ry={z * .5} fill={c} />
     case 'slab': return <><rect x={-z} y={-z * .6} width={z * 2} height={z * 1.2} rx={z * .4} fill={c} /><path d={`M${-z * .5} ${-z * .3}L${-z * .7} ${z * .25}M0 ${-z * .3}L${-z * .2} ${z * .25}M${z * .5} ${-z * .3}L${z * .3} ${z * .25}`} stroke="#fff" strokeOpacity=".45" strokeWidth="2" strokeLinecap="round" /></>
   }
 }
-export const dishBg = (art: number) => DISHES[art % DISHES.length].bg
-export function Dish({ art }: { art: number }) {
-  const d = DISHES[art % DISHES.length]
+type Pictured = { art: number; look?: Look }
+export const dishBg = (r: Pictured) => (r.look ?? DISHES[r.art % DISHES.length]).bg
+export function Dish({ of: { art, look } }: { of: Pictured }) {
+  const d = look ?? DISHES[art % DISHES.length]
   let seed = art * 97 + 13
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
   return <svg className="dish" viewBox="0 0 200 200" aria-hidden="true">
-    <ellipse cx="107" cy="110" rx="84" ry="84" fill="#000" opacity=".17" />
-    <circle cx="100" cy="100" r="84" fill={d.plate} /><circle cx="100" cy="100" r="66" fill="#000" opacity=".08" />
-    <circle cx="100" cy="100" r="62" fill={d.base} />
+    {d.tray ? <><rect x="27" y="34" width="160" height="152" rx="24" fill="#000" opacity=".17" /><rect x="20" y="24" width="160" height="152" rx="22" fill={d.plate} /><rect x="32" y="36" width="136" height="128" rx="14" fill="#000" opacity=".08" /><rect x="36" y="40" width="128" height="120" rx="11" fill={d.base} /></>
+      : <><ellipse cx="107" cy="110" rx="84" ry="84" fill="#000" opacity=".17" /><circle cx="100" cy="100" r="84" fill={d.plate} /><circle cx="100" cy="100" r="66" fill="#000" opacity=".08" /><circle cx="100" cy="100" r="62" fill={d.base} /></>}
     {d.bits.flatMap(([s, c, n, z], b) => Array.from({ length: n }, (_, i) => {
       const a = i * 2.4 + b * 1.3 + rnd() * .5, R = n === 1 ? 0 : Math.sqrt((i + .5) / n) * (60 - z * .75)
       const x = 100 + Math.cos(a) * R, y = 100 + Math.sin(a) * R, t = rnd() * 360

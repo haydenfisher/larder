@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ImportError, readFree, readRecipe } from './claude.ts'
+import { ImportError, readFree, readKitchen, readLook, readRecipe } from './claude.ts'
 
 // Stands in for the API, so this costs nothing and needs no key.
 async function ask(status: number, body: object) {
@@ -34,11 +34,19 @@ test('the free reader works and explains its limit', async () => {
   assert.equal(sent.messages[1].content[0].image_url.url, 'data:image/jpeg;base64,x')
   assert.equal((await go({ response: good })).serves, 4)
   await assert.rejects(go({ choices: [{ message: { content: '{"found"' }, finish_reason: 'length' }] }), /could not be read/)
-  await assert.rejects(go(new Error('4006: you have used up your daily free allocation of 10,000 neurons')), /free scans are used up/)
+  await assert.rejects(go(new Error('4006: you have used up your daily free allocation of 10,000 neurons')), /free photo reading is used up/)
 })
 test('the backup reader takes over only when the first fails', async () => {
   const run = (first: unknown) => { let n = 0; return { calls: () => n, run: async () => { if (n++) return { response: good }; if (first instanceof Error) throw first; return first } } }
   const busy = run(new Error('3040: capacity')), junk = run({ response: 'not json' }), none = run({ response: { ...good, found: false } })
   assert.equal((await readFree(busy, [], 'Copy.', 's')).title, 'Leek soup'); assert.equal((await readFree(junk, [], 'Copy.', 's')).title, 'Leek soup')
   await assert.rejects(readFree(none, [], 'Copy.', 's'), /No recipe was found/); assert.equal(none.calls(), 1)
+})
+test('kitchen photos become a tidy list, and drawings are made safe', async () => {
+  const ai = (response: unknown) => ({ run: async () => ({ response }) }), photo = { type: 'image/jpeg', data: 'x' }
+  assert.deepEqual(await readKitchen(ai({ items: [{ name: ' Eggs ', place: 'Fridge' }, { name: 'eggs', place: 'Fridge' }, { name: 'Rice', place: 'Loft' }, { name: '' }] }), [photo]), [{ name: 'Eggs', place: 'Fridge' }, { name: 'Rice', place: 'Cupboard' }])
+  await assert.rejects(readKitchen(ai({ items: [] }), [photo]), /No food was found/)
+  const look = await readLook(ai({ vessel: 'tray', plate: 'nope', base: '#AA7733', toppings: [{ shape: 'leaf', color: '#00ff00', count: 900, size: 99 }, { shape: 'script', color: '#000000', count: 1, size: 1 }, { shape: 'disc', color: 'url(x)', count: 1, size: 1 }] }), photo, 'Pie')
+  assert.deepEqual(look, { bg: '#a8bfcb', plate: '#ffffff', base: '#aa7733', bits: [['leaf', '#00ff00', 26, 30]], tray: true })
+  await assert.rejects(readLook(ai({ base: 'red', toppings: [] }), photo, ''), /could not be read/)
 })

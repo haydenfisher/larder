@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { addToList, aisleOf, findStock, foodId, isFood, placeFor, uid, upsertFood, type Amount, type Level } from './lib.ts'
+import type { Look } from './look.ts'
 import { RECIPES, seed, type State } from './data.ts'
 import { apply, COLLECTIONS, diff, enqueue, refill, validOps, type Op, type Queued } from './sync.ts'
 
@@ -125,14 +126,18 @@ export async function logout() {
   state = empty(); for (const k of [KEY, QUEUE, SINCE]) localStorage.removeItem(k)
   setNet('login'); emit()
 }
-export async function importRecipe(kind: 'link' | 'scan', body: unknown): Promise<{ title: string; serves: number; mins: number; tags: string[]; ings: string[]; steps: string[]; source: string }> {
+async function ask<T>(kind: string, body: unknown): Promise<T> {
   let r: Response
   try { r = await post('/api/import/' + kind, body, 120_000) } catch { throw new Error("Couldn't connect. Check your signal and try again.") }
   const d = await r.json().catch(() => ({ error: 'Something went wrong. Try again.' }))
   if (r.status === 401) setNet('login')
   if (!r.ok) throw new Error(d.error)
-  return d.recipe
+  return d
 }
+export type Imported = { title: string; serves: number; mins: number; tags: string[]; ings: string[]; steps: string[]; source: string }
+export const importRecipe = async (kind: 'link' | 'scan', body: unknown) => (await ask<{ recipe: Imported }>(kind, body)).recipe
+export const readShelves = async (images: object[]) => (await ask<{ items: { name: string; place: string }[] }>('kitchen', { images })).items
+export const drawDish = async (image: object, title: string, ings: string) => (await ask<{ look: Look }>('drawing', { images: [image], title, ings })).look
 
 export function addItems(items: { name: string; amounts: Amount[] }[], quiet = false) {
   if (!items.length) return
@@ -196,3 +201,5 @@ export async function restore(file: File) {
   if (!ops.length || !ops.every(o => validOps([o]))) return say("That isn't a Two Spoons backup")
   set(apply(state, ops), 'Backup restored')
 }
+/** A drawing that finished after its recipe was saved. */
+export const lateLook = (id: string, look: Look) => set({ recipes: state.recipes.map(r => r.id === id ? { ...r, look } : r) }, 'Drawing finished')

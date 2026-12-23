@@ -20,6 +20,14 @@ Changing `HOUSEHOLD_CODE` signs every phone out. Photo scanning uses Cloudflare'
 
 To run it locally, put `HOUSEHOLD_CODE=...` in `.dev.vars` (never committed), then `npm start`.
 
+## Bring recipes from AnyList
+
+```
+cd tools/anylist && npm install && node export.mjs
+```
+
+It asks for your AnyList login, sends it only to anylist.com, and saves `anylist-recipes.json` to Downloads. Load that in the app: Kitchen, the three dots, Restore. It relies on an unofficial library.
+
 ## Layout
 
 - `src/lib.ts` shopping, recipe and date logic; `src/sync.ts` record-level changes; `src/store.ts` saving and syncing

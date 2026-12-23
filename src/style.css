@@ -91,3 +91,8 @@ textarea{resize:vertical;line-height:1.5}
 .sheet .sub{display:flex}.sub input{flex:1;min-width:0}
 .file{position:relative;cursor:pointer;display:grid;place-items:center}.file input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}.file:focus-within{outline:3px solid #c79a4b;outline-offset:2px}
 .sheet h3{margin-bottom:4px}.sheet h3+p{margin-bottom:12px}
+.chips a{display:inline-flex;align-items:center;white-space:nowrap;border-radius:99px;padding:0 16px;min-height:40px;background:var(--fill);color:var(--link);font-weight:600;flex:none}
+.quick .btn{display:flex;align-items:center;justify-content:center;gap:8px;padding-inline:10px;font-size:15px}
+.ideas{display:grid}.ideas a{display:flex;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);color:inherit}.ideas i{width:76px;height:76px;border-radius:16px;overflow:hidden;flex:none;display:grid;place-items:center}.ideas i .dish{width:84px}.ideas span{display:grid;gap:2px}.ideas em{font-style:normal;color:var(--green);font-weight:600;font-size:14px}.ideas small{color:var(--soft);font-size:14px}
+.drawing{display:grid;grid-template-columns:120px 1fr;gap:14px;align-items:center}.drawing .pic{margin:0}.drawing>div:nth-child(2){display:grid;gap:8px}.drawing .btn{min-height:44px;padding:8px 12px;font-size:15px}
+.review li{align-items:center}.review .check{flex:none;width:auto}.review span{flex:1;min-width:0}.review input:not([type=checkbox]){border:0;background:none;padding:6px 0;width:100%;min-height:44px}.review select{width:auto;flex:none;min-height:44px}.review small{color:var(--soft);display:block}
