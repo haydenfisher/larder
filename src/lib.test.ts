@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseIngredient as p, fmt, addToList, key, stepIngredients, stepTimers, scale, monday, addDays, aisleFor, clock } from './lib.ts'
+import { parseIngredient as p, fmt, addToList, key, stepIngredients, stepTimers, scale, monday, addDays, aisleFor, clock, parseRecipeText } from './lib.ts'
 
 test('parses amounts, units and notes', () => {
   assert.deepEqual(p('200 g plain flour, sifted'), { qty: 200, unit: 'g', name: 'plain flour', note: 'sifted' })
@@ -44,4 +44,17 @@ test('every sample ingredient has an aisle', async () => {
   const { RECIPES, IMPORTS } = await import('./data.ts')
   const none = [...RECIPES, ...Object.values(IMPORTS)].flatMap(r => r.ings).map(l => p(l).name).filter(n => aisleFor(n) === 'Other')
   assert.deepEqual(none, [])
+})
+test('sorts pasted text into a recipe', () => {
+  const a = parseRecipeText('**Leek soup**\nServes: 4\nTotal time: 1 h 10 min\n\nIngredients\n- 3 leeks, sliced\n1 l stock\nSalt\n\nMethod\n1. Cook the leeks\nfor 10 minutes.\n2. Add the stock.')
+  assert.deepEqual([a.title, a.serves, a.mins, a.ings, a.steps], ['Leek soup', 4, 70, ['3 leeks, sliced', '1 l stock', 'Salt'], ['Cook the leeks for 10 minutes.', 'Add the stock.']])
+  const b = parseRecipeText('Toast\n2 slices bread\n10 g butter\nToast the bread until golden on both sides, then spread with butter.')
+  assert.deepEqual([b.title, b.ings.length, b.steps.length], ['Toast', 2, 1])
+})
+test('copes with how real recipes are written', () => {
+  assert.deepEqual(p('1 heaped tsp hot chilli powder (or 1 level tbsp if mild)'), { qty: 1, unit: 'tsp', name: 'hot chilli powder', note: 'or 1 level tbsp if mild' })
+  assert.deepEqual(p("2 cuillères à soupe d'huile d'olive"), { qty: 2, unit: 'tbsp', name: "huile d'olive", note: '' })
+  assert.equal(p('1 c. à café de sel').unit, 'tsp')
+  assert.equal(key('2 garlic cloves'.slice(2)), key('garlic'))
+  assert.deepEqual(p('400g tin tomatoes').unit, 'g')
 })

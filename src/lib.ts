@@ -26,7 +26,7 @@ const FRAC: Record<string, number> = { '½': .5, '¼': .25, '¾': .75, '⅓': 1 
 const UNITS: Record<string, string> = {}
 for (const [u, names] of Object.entries({
   g: 'g gram grams', kg: 'kg', ml: 'ml', l: 'l litre litres liter liters', cl: 'cl', tsp: 'tsp teaspoon teaspoons',
-  tbsp: 'tbsp tablespoon tablespoons', cup: 'cup cups', tin: 'tin tins can cans', clove: 'clove cloves', bunch: 'bunch bunches',
+  tbsp: 'tbsp tablespoon tablespoons', cup: 'cup cups', tin: 'tin tins can cans', clove: 'clove cloves gousse gousses', bunch: 'bunch bunches',
   handful: 'handful handfuls', pack: 'pack packs packet packets', slice: 'slice slices', sprig: 'sprig sprigs', pinch: 'pinch pinches',
   jar: 'jar jars', oz: 'oz ounce ounces', lb: 'lb lbs pound pounds',
 })) for (const n of names.split(' ')) UNITS[n] = u
@@ -43,20 +43,24 @@ const num = (s: string) => {
 
 export function parseIngredient(line: string): Ingredient {
   let s = line.trim().replace(/^[-•*]\s*/, '')
+    .replace(/(?:cuill(?:è|e)res?|c\.?)\s*(?:à|a)\s*(?:soupe|s\b\.?)/i, 'tbsp').replace(/(?:cuill(?:è|e)res?|c\.?)\s*(?:à|a)\s*(?:café|c\b\.?)/i, 'tsp')
   let qty: number | null = null, unit = ''
   const N = '(?:\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d+(?:[.,]\\d+)?\\s*[½¼¾⅓⅔]?|[½¼¾⅓⅔])'
   const m = s.match(new RegExp(`^(${N})(?:\\s*(?:-|–|to)\\s*(${N}))?\\s*`))
   if (m) { qty = num(m[2] ?? m[1]); s = s.slice(m[0].length) } // a range buys the larger amount
+  if (qty !== null) s = s.replace(/^(?:heaped|level|rounded|scant)\s+/i, '')
   const u = s.match(/^([a-z]+)\.?(?=\s|$)/i)
   if (u && UNITS[u[1].toLowerCase()] && s.length > u[0].length) {
-    unit = UNITS[u[1].toLowerCase()]; s = s.slice(u[0].length).trim().replace(/^of\s+/i, '')
+    unit = UNITS[u[1].toLowerCase()]; s = s.slice(u[0].length).trim().replace(/^(?:of\s+|de\s+|d['’])/i, '')
     qty ??= 1
   }
   if (qty !== null && unit === 'kg') { qty *= 1000; unit = 'g' }
   if (qty !== null && unit === 'l') { qty *= 1000; unit = 'ml' }
   if (qty !== null && unit === 'cl') { qty *= 10; unit = 'ml' }
+  const aside = s.match(/\(([^)]*)\)/) // "flour (sifted)" is about flour
+  if (aside && s.replace(aside[0], '').trim()) s = s.replace(aside[0], '').replace(/\s+/g, ' ').replace(/\s+,/g, ',')
   const [name, ...rest] = s.split(',')
-  return { qty, unit, name: name.trim(), note: rest.join(',').trim() }
+  return { qty, unit, name: name.trim(), note: [...rest.map(x => x.trim()), aside?.[1]].filter(Boolean).join(', ') }
 }
 
 const PLURAL = new Set(['tin', 'clove', 'slice', 'sprig', 'pack', 'jar', 'cup', 'handful'])
@@ -87,7 +91,7 @@ const singular = (w: string) =>
 const words = (s: string) => (s.toLowerCase().match(/\p{L}+/gu) ?? []).map(singular)
 /** Two names with the same key are treated as the same food. */
 export const key = (name: string) => {
-  const all = words(name), w = all.filter(x => !DESCR.has(x))
+  const all = words(name.replace(/\bgarlic cloves?\b/i, 'garlic')), w = all.filter(x => !DESCR.has(x))
   return (w.length ? w : all).join(' ')
 }
 
@@ -154,3 +158,46 @@ export const aisleFor = (name: string) => {
 }
 export const placeFor = (aisle: string) =>
   aisle === 'Frozen' ? 'Freezer' : ['Fruit and veg', 'Meat and fish', 'Dairy and eggs'].includes(aisle) ? 'Fridge' : 'Cupboard'
+
+// ---- recipes pasted as text ----
+export type Draft = { title: string; serves: number; mins: number; tags: string[]; ings: string[]; steps: string[]; source: string }
+/** Sort pasted text into a recipe. Works best with Ingredients and Method headings, but manages without. */
+export function parseRecipeText(text: string): Draft {
+  const lines = text.split(/\r?\n/).map(l => l.replace(/[*_#]{1,3}/g, '').trim()).filter(Boolean)
+  const out: Draft = { title: '', serves: 2, mins: 30, tags: [], ings: [], steps: [], source: '' }
+  const ING = /^(ingredients?|ingrédients?|you will need|what you need)\b.{0,30}$/i, HOW = /^(method|directions?|instructions?|steps?|préparation|preparation|étapes)\s*:?$/i
+  const s = text.match(/(?:serves|servings?|pour|makes)\s*:?\s*(\d+)/i) ?? text.match(/(\d+)\s*(?:servings|people|personnes)/i)
+  if (s) out.serves = Math.min(20, Math.max(1, +s[1]))
+  const t = text.match(/(?:total(?: time)?|time|ready in|takes)\s*:?\s*(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m)?/i)
+  if (t && (t[1] || t[2])) out.mins = +(t[1] ?? 0) * 60 + +(t[2] ?? 0)
+  const headed = lines.some(l => ING.test(l)) || lines.some(l => HOW.test(l))
+  let part: 'top' | 'ings' | 'steps' = 'top'
+  for (const raw of lines) {
+    if (ING.test(raw)) { part = 'ings'; continue }
+    if (HOW.test(raw)) { part = 'steps'; continue }
+    const numbered = /^(?:step\s*)?\d+\s*[.):]\s+/i.test(raw), line = raw.replace(/^[-•–]\s*/, '')
+    if (!out.title && part === 'top') { out.title = line.replace(/^title\s*:\s*/i, ''); continue }
+    if (/^(serves|servings?|pour \d|makes \d|total|time|prep|cook(ing)? time|ready in|tags?|source)\b.{0,40}$/i.test(line) && part === 'top') continue
+    if (!headed) part = !numbered && line.length < 60 && !/[.!]$/.test(line) && (parseIngredient(line).qty !== null || !out.steps.length) ? 'ings' : 'steps'
+    if (part === 'ings') {
+      const last = out.ings.length - 1
+      if (last >= 0 && (/,$/.test(out.ings[last]) || /^\(/.test(line))) out.ings[last] += ' ' + line; else out.ings.push(line)
+    } else if (part === 'steps') {
+      const last = out.steps.length - 1 // photos of text break lines mid-sentence
+      if (last >= 0 && !numbered && !/[.!?:]$/.test(out.steps[last])) out.steps[last] += ' ' + line
+      else out.steps.push(line.replace(/^(?:step\s*)?\d+\s*[.):]\s+/i, ''))
+    }
+  }
+  return out
+}
+export const CLAUDE_PROMPT = `Copy the recipe in this photo as plain text, in English, in exactly this layout:
+
+Title
+Serves: number
+Total time: number min
+Ingredients
+one per line, amount first, metric units, e.g. 200 g plain flour, sifted
+Method
+1. one step per line
+
+Don't invent anything. Write [unreadable] where you can't read it.`

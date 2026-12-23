@@ -1,7 +1,7 @@
-import { useState } from 'react'
-import { addDays, addToList, findStock, fmt, fmtAll, fromIso, have, missing, parseIngredient, scale, today, uid, type Ingredient, type Recipe } from './lib.ts'
+import { useEffect, useRef, useState } from 'react'
+import { addDays, addToList, CLAUDE_PROMPT, findStock, fmt, fmtAll, fromIso, have, missing, parseIngredient, parseRecipeText, scale, today, uid, type Ingredient, type Recipe } from './lib.ts'
 import { IMPORTS } from './data.ts'
-import { addItems, set, useStore } from './store.ts'
+import { addItems, demo, importRecipe, scanReady, set, useStore } from './store.ts'
 import { Check, Dish, dishBg, go, Icon, Sheet, Stepper } from './ui.tsx'
 
 const FILTERS = ['All', 'Ready to cook', 'Favourites', 'Quick', 'Vegetarian']
@@ -33,22 +33,56 @@ export function Recipes() {
   </>
 }
 
+/** Shrink a photo so it uploads quickly but stays readable. */
+async function shrink(file: File) {
+  const img = await createImageBitmap(file, { imageOrientation: 'from-image' }), k = Math.min(1, 2400 / Math.max(img.width, img.height))
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k)
+  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height); img.close()
+  return c.toDataURL('image/jpeg', .85)
+}
+
 function AddRecipe({ close }: { close: () => void }) {
-  const [url, setUrl] = useState(''), [link, setLink] = useState(false)
-  const open = (r: Recipe | null) => { draft = r; close(); go('edit/new') }
-  return <Sheet title="Add a recipe" onClose={close}>
-    {link ? <form onSubmit={e => { e.preventDefault(); let source = url; try { source = new URL(url).hostname.replace(/^www\./, '') } catch { /* keep as typed */ } open({ ...IMPORTS.link, source }) }}>
-      <label className="field">Recipe link<input type="url" required autoFocus value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" /></label>
-      <p className="demo">In this preview any link loads the same example recipe. Reading real pages comes with the shared database.</p>
-      <button className="btn wide">Get recipe</button>
-    </form> : <>
-      <div className="ways">
-        <button onClick={() => setLink(true)}><Icon n="link" s={28} /><b>From a link</b><span>Paste a web address</span></button>
-        <label><input type="file" accept="image/*" capture="environment" onChange={e => { if (e.target.files?.length) open(IMPORTS.scan) }} /><Icon n="camera" s={28} /><b>Scan a cookbook</b><span>Photograph the page</span></label>
-        <button onClick={() => open(null)}><Icon n="pen" s={28} /><b>Type it in</b><span>Start from blank</span></button>
-      </div>
-      <p className="demo">In this preview a scan loads an example recipe. Your photo isn't read or sent anywhere.</p>
+  const [way, setWay] = useState<'' | 'link' | 'paste' | 'scan'>(''), [text, setText] = useState(''), [pages, setPages] = useState<string[]>([])
+  const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [copied, setCopied] = useState(false), live = useRef(true)
+  useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  const open = (r: Omit<Recipe, 'id' | 'notes' | 'fav' | 'art'> | null) => { draft = r && { ...r, id: '', notes: '', fav: false, art: Math.floor(Math.random() * 8) }; close(); go('edit/new') }
+  const fetchIt = async (kind: 'link' | 'scan', body: unknown) => {
+    if (demo) return open({ ...IMPORTS[kind], source: kind === 'link' ? 'Example link import' : 'Example cookbook scan' })
+    setBusy(true); setErr('')
+    try { const r = await importRecipe(kind, body); if (live.current) open(r) } catch (e) { if (live.current) { setErr((e as Error).message); setBusy(false) } }
+  }
+  const addPages = async (files: FileList | null) => {
+    setErr('')
+    try { const add = await Promise.all([...files ?? []].slice(0, 4 - pages.length).map(shrink)); setPages(p => [...p, ...add].slice(0, 4)) } catch { setErr("That photo couldn't be opened. Try taking it again.") }
+  }
+  const back = () => { setWay(''); setErr(''); setText('') }
+  return <Sheet title={{ '': 'Add a recipe', link: 'From a link', paste: 'Paste text', scan: 'Scan a cookbook' }[way]} onClose={close}>
+    {way === '' && <div className="ways">
+      <button onClick={() => setWay('link')}><Icon n="link" s={28} /><b>From a link</b><span>Paste a web address</span></button>
+      <button onClick={() => setWay('scan')}><Icon n="camera" s={28} /><b>Scan a cookbook</b><span>Photograph the page</span></button>
+      <button onClick={() => setWay('paste')}><Icon n="list" s={28} /><b>Paste text</b><span>Copied from a photo, message or Claude</span></button>
+      <button onClick={() => open(null)}><Icon n="pen" s={28} /><b>Type it in</b><span>Start from blank</span></button>
+    </div>}
+    {way === 'link' && <form onSubmit={e => { e.preventDefault(); void fetchIt('link', { url: text.trim() }) }}>
+      <label className="field">Recipe link<input type="url" required autoFocus value={text} onChange={e => setText(e.target.value)} placeholder="https://" /></label>
+      {demo && <p className="demo">In this preview any link loads the same example recipe.</p>}
+      <button className="btn wide" disabled={busy}>{busy ? 'Reading the page…' : 'Get recipe'}</button>
+    </form>}
+    {way === 'paste' && <form onSubmit={e => { e.preventDefault(); open(parseRecipeText(text)) }}>
+      <label className="field">Recipe text<textarea rows={9} required autoFocus value={text} onChange={e => setText(e.target.value)} placeholder={'Leek soup\nServes 4\nIngredients\n3 leeks, sliced\nMethod\nCook the leeks for 10 minutes.'} /></label>
+      <button className="btn wide">Sort into a recipe</button>
+      <p className="hint">In the Claude app, attach a photo of the page with this request, then paste the answer above.</p>
+      <button type="button" className="btn quiet wide" onClick={() => navigator.clipboard.writeText(CLAUDE_PROMPT).then(() => setCopied(true), () => setErr("Couldn't copy on this phone."))}>{copied ? 'Request copied' : 'Copy the request for Claude'}</button>
+    </form>}
+    {way === 'scan' && <>
+      {!demo && !scanReady() ? <><p>Scanning in the app isn't switched on yet. You can still photograph a page in the Claude app and paste the answer.</p><button className="btn wide" onClick={() => setWay('paste')}>Paste text instead</button></> : <>
+        <div className="pages">{pages.map((p, k) => <img key={k} src={p} alt={`Page ${k + 1}`} />)}
+          {pages.length < 4 && !busy && <label><input type="file" accept="image/*" multiple onChange={e => { void addPages(e.target.files); e.target.value = '' }} /><Icon n="camera" />{pages.length ? 'Add page' : 'Photo'}</label>}</div>
+        <p className="hint">{demo ? "In this preview a scan loads an example recipe. Your photo isn't sent anywhere." : 'Up to 4 photos of one recipe. They are sent to Claude to be read, and the app does not keep them.'}</p>
+        <button className="btn wide" disabled={!pages.length || busy} onClick={() => fetchIt('scan', { images: pages.map(p => ({ type: 'image/jpeg', data: p.split(',')[1] })) })}>{busy ? 'Reading the recipe…' : 'Read recipe'}</button></>}
     </>}
+    {err && <p className="err" role="alert">{err}</p>}
+    {way !== '' && !busy && <button className="btn quiet wide" onClick={back}>Other ways to add</button>}
   </Sheet>
 }
 
@@ -71,7 +105,7 @@ export function EditRecipe({ id }: { id: string }) {
   return <div className="page">
     <nav className="bar"><button className="ico" aria-label="Back" onClick={() => { draft = null; history.length > 1 ? history.back() : go('recipes') }}><Icon n="back" /></button><h1>{old ? 'Edit recipe' : imported ? 'Check the recipe' : 'New recipe'}</h1></nav>
     <form className="form" onSubmit={e => { e.preventDefault(); save() }}>
-      {imported && <p className="demo">Example import. Check the amounts, then save.</p>}
+      {imported && <p className="demo">Check the amounts and steps against the original, then save.</p>}
       <label className="field">Name<input required value={r.title} onChange={e => up({ title: e.target.value })} /></label>
       <div className="two">
         <label className="field">Servings<input type="number" min="1" max="20" required value={r.serves || ''} onChange={e => up({ serves: +e.target.value })} /></label>

@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "two-spoons",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist", "run_worker_first": ["/api/*"] },
+  "durable_objects": { "bindings": [{ "name": "HOUSEHOLD", "class_name": "Household" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Household"] }],
+  "vars": { "SCAN_MODEL": "claude-opus-5-6" }
+  // Secrets, set with `npx wrangler secret put NAME`: HOUSEHOLD_CODE, ANTHROPIC_API_KEY
+}

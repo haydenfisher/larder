@@ -1,20 +1,20 @@
 import { useState } from 'react'
 import { aisleFor, daysUntil, key, missing, parseIngredient, placeFor, PLACES, uid, type Level, type Stock } from './lib.ts'
-import { addItems, reset, set, setLevels, useStore } from './store.ts'
+import { addItems, addSamples, demo, logout, reset, set, setLevels, unsent, useNet, useStore } from './store.ts'
 import { Icon, Pick, Sheet } from './ui.tsx'
 
 export const LEVELS: [Level, string][] = [['plenty', 'Plenty'], ['low', 'Low'], ['out', 'Out']]
 const when = (d: string) => { const n = daysUntil(d); return n < 0 ? 'Past its date' : n === 0 ? 'Use today' : n === 1 ? 'Use by tomorrow' : `${n} days left` }
 
 export function Kitchen() {
-  const { stock, recipes } = useStore()
+  const { stock, recipes } = useStore(), net = useNet()
   const [place, setPlace] = useState('All'), [edit, setEdit] = useState<Stock | null>(null), [menu, setMenu] = useState(false)
   const soon = stock.filter(s => s.useBy && s.level !== 'out' && daysUntil(s.useBy) <= 3).sort((a, b) => a.useBy!.localeCompare(b.useBy!))
   const ideas = recipes.map(r => ({ r, uses: soon.filter(s => r.ings.some(i => key(parseIngredient(i).name) === key(s.name))), n: missing(r, stock).length })).filter(x => x.uses.length).sort((a, b) => b.uses.length - a.uses.length || a.n - b.n).slice(0, 3)
   const blank = (): Stock => ({ id: '', name: '', place: place === 'All' ? 'Fridge' : place, level: 'plenty', staple: false })
   return <>
     <header className="top">
-      <div className="line"><h1>Kitchen</h1><span className="line"><button className="yellow pill" onClick={() => setEdit(blank())}><Icon n="plus" s={20} />Add food</button><button className="ico" aria-label="Preview options" onClick={() => setMenu(true)}><Icon n="more" /></button></span></div>
+      <div className="line"><h1>Kitchen</h1><span className="line"><button className="yellow pill" onClick={() => setEdit(blank())}><Icon n="plus" s={20} />Add food</button><button className="ico" aria-label="More options" onClick={() => setMenu(true)}><Icon n="more" /></button></span></div>
       <div className="chips">{['All', ...PLACES].map(p => <button key={p} aria-pressed={p === place} onClick={() => setPlace(p)}>{p}</button>)}</div>
     </header>
     <main>
@@ -28,7 +28,10 @@ export function Kitchen() {
         <button className={`lvl ${s.level}`} aria-label={`${s.name}: ${s.level}. Tap to change`} onClick={() => setLevels({ [s.id]: s.level === 'plenty' ? 'low' : s.level === 'low' ? 'out' : 'plenty' })}><i /><i />{LEVELS.find(l => l[0] === s.level)![1]}</button></li>)}</ul></section> })}</div>
     </main>
     {edit && <EditStock s={edit} close={() => setEdit(null)} />}
-    {menu && <Sheet title="Preview options" onClose={() => setMenu(false)}><p>This preview keeps its data in this browser only.</p><div className="acts"><button className="btn" onClick={() => { reset(); setMenu(false) }}>Restore samples</button><button className="btn quiet danger" onClick={() => { reset(true); setMenu(false) }}>Start empty</button></div></Sheet>}
+    {menu && <Sheet title={demo ? 'Preview options' : 'Two Spoons'} onClose={() => setMenu(false)}>{demo
+      ? <><p>This preview keeps its data in this browser only.</p><div className="acts"><button className="btn" onClick={() => { reset(); setMenu(false) }}>Restore samples</button><button className="btn quiet danger" onClick={() => { reset(true); setMenu(false) }}>Start empty</button></div></>
+      : <><p>{net === 'live' && !unsent() ? 'Everything is shared.' : unsent() ? `${unsent()} ${unsent() === 1 ? 'change is' : 'changes are'} waiting to be shared.` : 'Offline. Showing what was last saved here.'}</p>
+        <div className="acts"><button className="btn quiet" onClick={() => { addSamples(); setMenu(false) }}>Add sample recipes</button><button className="btn quiet danger" disabled={unsent() > 0} onClick={() => { void logout(); setMenu(false) }}>Sign out</button></div></>}</Sheet>}
   </>
 }
 

@@ -1,25 +1,31 @@
 {
-  "name": "larder",
+  "name": "two-spoons",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "test": "node --test src/lib.test.ts"
+    "dev": "vite --mode demo",
+    "build": "tsc --noEmit && tsc --noEmit -p worker && vite build",
+    "test": "node --test src/*.test.ts worker/*.test.ts",
+    "build:demo": "tsc --noEmit && vite build --mode demo --outDir dist-demo",
+    "start": "npm run build && wrangler dev --port 8931 --ip 127.0.0.1",
+    "deploy": "npm test && npm run build && wrangler deploy"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@fontsource-variable/figtree": "^5.3.1",
     "@fontsource-variable/gabarito": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.5",
+    "wrangler": "^4.177.0"
   }
 }

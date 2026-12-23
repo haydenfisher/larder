@@ -1,17 +1,21 @@
 import { useSyncExternalStore } from 'react'
 import { addToList, aisleFor, findStock, placeFor, uid, type Amount, type Level } from './lib.ts'
-import { seed, type State } from './data.ts'
+import { RECIPES, seed, type State } from './data.ts'
+import { apply, diff, enqueue, type Op, type Queued } from './sync.ts'
 
-// Clickable version: everything lives in this browser. The shared database will replace load/save/subscribe here.
-const KEY = 'larder-v1'
-const load = (): State => { try { return JSON.parse(localStorage.getItem(KEY)!) ?? seed() } catch { return seed() } }
-let state = load()
+// Changes show at once and are saved on the phone. In the shared app they also queue until the server confirms them.
+export const demo = __DEMO__
+const KEY = demo ? 'larder-v1' : 'two-spoons-v1', QUEUE = 'two-spoons-queue', SINCE = 'two-spoons-since'
+const read = <T,>(k: string, or: () => T): T => { try { return JSON.parse(localStorage.getItem(k)!) ?? or() } catch { return or() } }
+const write = (k: string, v: unknown) => localStorage.setItem(k, JSON.stringify(v))
+const empty = (): State => ({ recipes: [], list: [], plan: [], stock: [] })
+let state = read(KEY, demo ? seed : empty)
 let toast: { msg: string; undo?: () => void; n: number } | null = null
 let n = 0, hide = 0
 const subs = new Set<() => void>()
 const emit = () => subs.forEach(f => f())
 const sub = (f: () => void) => { subs.add(f); return () => { subs.delete(f) } }
-const save = () => localStorage.setItem(KEY, JSON.stringify(state))
+const save = () => write(KEY, state)
 save()
 addEventListener('storage', e => { if (e.key === KEY && e.newValue) { state = JSON.parse(e.newValue); emit() } })
 
@@ -22,13 +26,103 @@ export const clearToast = () => { toast = null; emit() }
 export function say(msg: string, undo?: () => void) {
   toast = { msg, undo, n: ++n }; clearTimeout(hide); hide = window.setTimeout(clearToast, 5000); emit()
 }
-/** Apply a change. With a message, show it with an Undo button. */
-export function set(change: Partial<State>, msg?: string) {
-  const before = state
-  state = { ...state, ...change }; save()
-  if (msg) say(msg, () => { state = before; save(); clearToast() }); else emit()
+function commit(ops: Op[]) {
+  state = apply(state, ops); save()
+  if (!demo && ops.length) { write(QUEUE, enqueue(queue(), ops.map(o => ({ ...o, k: uid() })))); flush() }
 }
-export const reset = (empty = false) => set(empty ? { recipes: [], list: [], plan: [], stock: [] } : seed(), empty ? 'Everything cleared' : 'Sample data restored')
+/** Apply a change. With a message, show it with an Undo button that reverses this change only. */
+export function set(change: Partial<State>, msg?: string) {
+  const before = state, after = { ...state, ...change }
+  commit(diff(before, after))
+  if (msg) say(msg, () => { commit(diff(after, before)); clearToast() }); else emit()
+}
+export const reset = (clear = false) => set(clear ? empty() : seed(), clear ? 'Everything cleared' : 'Sample data restored')
+export const addSamples = () => set({ recipes: [...state.recipes, ...RECIPES.filter(r => !state.recipes.some(x => x.id === r.id))] }, 'Sample recipes added')
+
+// ---- connection to the shared household ----
+export type Net = 'starting' | 'login' | 'offline' | 'live' | 'setup'
+let net: Net = 'starting', canScan = false
+export const useNet = () => useSyncExternalStore(sub, () => net)
+export const scanReady = () => canScan
+const setNet = (x: Net) => { if (net !== x) { net = x; emit() } }
+const queue = (): Queued[] => read(QUEUE, () => [])
+export const unsent = () => queue().length
+let ws: WebSocket | undefined, ready = false, wait = 1000, timer = 0, busy = false, pong = 0
+
+function flush() {
+  if (!ready || ws?.readyState !== WebSocket.OPEN) return
+  const q = queue().slice(0, 100)
+  if (q.length) ws.send(JSON.stringify({ t: 'ops', ks: q.map(o => o.k), ops: q.map(({ c, id, v }) => ({ c, id, v })) }))
+}
+function receive(e: MessageEvent) {
+  if (e.data === 'pong') { clearTimeout(pong); return }
+  const m = JSON.parse(e.data) as { t: string; ops?: Op[]; ks?: string[]; seq?: number; fresh?: boolean }
+  if (m.fresh) state = empty()
+  if (m.t === 'ops') {
+    const mine = queue() // a record with an unsent change here keeps that change
+    state = apply(state, m.ops!.filter(o => !mine.some(q => q.c === o.c && q.id === o.id))); save()
+    if (ready && m.seq) write(SINCE, m.seq)
+  } else if (m.t === 'ready') { ready = true; wait = 1000; save(); write(SINCE, m.seq); setNet('live'); flush() }
+  else if (m.t === 'ack' || m.t === 'bad') {
+    write(QUEUE, queue().filter(q => !m.ks!.includes(q.k)))
+    if (m.seq) write(SINCE, m.seq)
+    if (m.t === 'bad') say("One change couldn't be shared")
+    if (queue().length) flush()
+  }
+  emit()
+}
+function retry() { clearTimeout(timer); timer = window.setTimeout(connect, wait); wait = Math.min(wait * 2, 30_000) }
+export async function connect() {
+  if (demo || busy || (ws && ws.readyState <= WebSocket.OPEN)) return
+  busy = true; clearTimeout(timer)
+  try {
+    const r = await fetch('/api/me', { signal: AbortSignal.timeout(8000) })
+    if (r.status === 401) return setNet('login')
+    if (r.status === 503) return setNet('setup')
+    if (!r.ok) throw 0
+    canScan = (await r.json()).scan
+    const s = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/sync`)
+    ready = false
+    s.onopen = () => s.send(JSON.stringify({ t: 'hello', since: read(SINCE, () => 0) }))
+    s.onmessage = e => { if (s === ws) receive(e) }
+    s.onclose = () => { if (s !== ws) return; ws = undefined; ready = false; if (net !== 'login') { setNet('offline'); retry() } }
+  } catch { setNet('offline'); retry() } finally { busy = false }
+}
+/** Phones often leave a dead connection open after sleeping, so check it answers. */
+function check() {
+  if (document.visibilityState !== 'visible') return
+  if (ws?.readyState === WebSocket.OPEN) {
+    const s = ws; clearTimeout(pong); s.send('ping')
+    pong = window.setTimeout(() => { if (s === ws) { ws = undefined; ready = false; s.close(); setNet('offline'); wait = 1000; void connect() } }, 5000)
+  } else if (net !== 'login' && net !== 'setup') { wait = 1000; void connect() }
+}
+if (!demo) {
+  void connect()
+  document.addEventListener('visibilitychange', check); addEventListener('online', check); setInterval(check, 30_000)
+}
+const post = (path: string, body: unknown, ms = 15_000) =>
+  fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) })
+export async function login(code: string): Promise<string | null> {
+  try {
+    const r = await post('/api/login', { code })
+    if (!r.ok) return (await r.json()).error
+    setNet('starting'); void connect(); return null
+  } catch { return "Couldn't connect. Check your signal and try again." }
+}
+export async function logout() {
+  try { await post('/api/logout', {}) } catch { return say("Couldn't sign out while offline") }
+  const s = ws; ws = undefined; ready = false; s?.close(); clearTimeout(timer)
+  state = empty(); for (const k of [KEY, QUEUE, SINCE]) localStorage.removeItem(k)
+  setNet('login'); emit()
+}
+export async function importRecipe(kind: 'link' | 'scan', body: unknown): Promise<{ title: string; serves: number; mins: number; tags: string[]; ings: string[]; steps: string[]; source: string }> {
+  let r: Response
+  try { r = await post('/api/import/' + kind, body, 120_000) } catch { throw new Error("Couldn't connect. Check your signal and try again.") }
+  const d = await r.json().catch(() => ({ error: 'Something went wrong. Try again.' }))
+  if (r.status === 401) setNet('login')
+  if (!r.ok) throw new Error(d.error)
+  return d.recipe
+}
 
 export function addItems(items: { name: string; amounts: Amount[] }[], quiet = false) {
   if (!items.length) return
