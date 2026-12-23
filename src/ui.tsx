@@ -59,14 +59,14 @@ export function Timers() {
 // ---- dish pictures, drawn from a small spec so every recipe gets one ----
 type Bit = [shape: 'disc' | 'leaf' | 'stick' | 'ring' | 'wedge' | 'bean' | 'slab', color: string, n: number, size: number]
 const DISHES: { bg: string; plate: string; base: string; bits: Bit[] }[] = [
-  { bg: '#ffd04a', plate: '#fff', base: '#d9391f', bits: [['bean', '#fbeed0', 13, 13], ['leaf', '#2f8a4c', 8, 12], ['disc', '#fff', 9, 4]] },
-  { bg: '#1f7a5c', plate: '#fff', base: '#f3dfae', bits: [['wedge', '#f6bd3a', 8, 17], ['slab', '#c9742b', 5, 21], ['ring', '#a8386b', 5, 9], ['disc', '#7f9a35', 7, 5]] },
-  { bg: '#f7b7c3', plate: '#2146c7', base: '#f4e6c4', bits: [['wedge', '#9a6240', 13, 12], ['disc', '#fff8e4', 14, 3], ['leaf', '#3d8f4d', 6, 8]] },
-  { bg: '#2146c7', plate: '#fff', base: '#e9b75c', bits: [['ring', '#f8d58c', 14, 17], ['leaf', '#2f8a4c', 7, 18], ['slab', '#ff7d5c', 3, 25], ['disc', '#fff6dc', 16, 2]] },
-  { bg: '#e8432e', plate: '#fff', base: '#f2a922', bits: [['disc', '#ffc95a', 18, 7], ['leaf', '#2f8a4c', 9, 9], ['wedge', '#a8d15a', 3, 15]] },
-  { bg: '#a9d6f5', plate: '#fff', base: '#d4452b', bits: [['stick', '#f8d88b', 16, 24], ['disc', '#8a4a2c', 9, 8], ['leaf', '#8fc26a', 7, 9], ['disc', '#fff8e4', 10, 3]] },
-  { bg: '#ffb347', plate: '#fff', base: '#fff', bits: [['disc', '#c98238', 1, 46], ['disc', '#e3a552', 1, 40], ['slab', '#ffe27a', 1, 13], ['disc', '#3b4aa8', 12, 7]] },
-  { bg: '#bfe3b4', plate: '#e8432e', base: '#e7f3c9', bits: [['stick', '#6fae4b', 14, 28], ['disc', '#fff', 9, 7], ['leaf', '#1f7a4c', 8, 11], ['bean', '#d79a5b', 6, 7]] },
+  { bg: '#eed9ae', plate: '#fff', base: '#c4583f', bits: [['bean', '#fbeed0', 13, 13], ['leaf', '#4c8560', 8, 12], ['disc', '#fff', 9, 4]] },
+  { bg: '#a9c3b0', plate: '#fff', base: '#f3dfae', bits: [['wedge', '#ecc266', 8, 17], ['slab', '#c9742b', 5, 21], ['ring', '#94506f', 5, 9], ['disc', '#7f9a35', 7, 5]] },
+  { bg: '#ead0cb', plate: '#5f7f95', base: '#f4e6c4', bits: [['wedge', '#9a6240', 13, 12], ['disc', '#fff8e4', 14, 3], ['leaf', '#3d8f4d', 6, 8]] },
+  { bg: '#a8bfcb', plate: '#fff', base: '#e9b75c', bits: [['ring', '#f8d58c', 14, 17], ['leaf', '#4c8560', 7, 18], ['slab', '#ec8f74', 3, 25], ['disc', '#fff6dc', 16, 2]] },
+  { bg: '#dfb8a2', plate: '#fff', base: '#dfa84a', bits: [['disc', '#ffc95a', 18, 7], ['leaf', '#4c8560', 9, 9], ['wedge', '#a8d15a', 3, 15]] },
+  { bg: '#cddbe0', plate: '#fff', base: '#bf5a42', bits: [['stick', '#f8d88b', 16, 24], ['disc', '#8a4a2c', 9, 8], ['leaf', '#8fc26a', 7, 9], ['disc', '#fff8e4', 10, 3]] },
+  { bg: '#e9cfa6', plate: '#fff', base: '#fff', bits: [['disc', '#c98238', 1, 46], ['disc', '#e3a552', 1, 40], ['slab', '#ffe27a', 1, 13], ['disc', '#56618f', 12, 7]] },
+  { bg: '#cfdcc3', plate: '#c98a72', base: '#e7f3c9', bits: [['stick', '#6fae4b', 14, 28], ['disc', '#fff', 9, 7], ['leaf', '#44805c', 8, 11], ['bean', '#d79a5b', 6, 7]] },
 ]
 const shape = (s: Bit[0], c: string, z: number) => {
   switch (s) {
