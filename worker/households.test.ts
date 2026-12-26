@@ -124,6 +124,9 @@ test("friends can't use up the owner's photo readings", async () => {
   assert.equal(await scan(last), true) // 30 between them
   for (let i = 0; i < 50; i++) assert.equal(await scan(owner), false)
   assert.equal(await scan(owner), true) // 80 in all
+  const { d } = await call('stats', undefined, owner), today = (name: string) => d.households.find((h: any) => h.name === name).totals.today
+  assert.deepEqual([d.readings.used, d.friends.used, d.reads[29]], [80, 30, 80]) // refused readings aren't counted
+  assert.deepEqual(['X', 'Y', 'Z', 'Last'].map(today), [10, 10, 10, 0])
 })
 
 /** Sends changes as a phone would, then returns the household's recipes as another phone would see them. */
@@ -184,4 +187,29 @@ test('sharing a whole collection at once works', async () => {
   const owner = await signIn(OWNER), a = await invited(owner, 'Many')
   await recipes(a.cookie, Array.from({ length: 130 }, (_, i) => recipe('m' + i, { shared: true })))
   assert.equal((await shared(owner)).length, 130)
+})
+
+test('the dashboard gives the owner totals, and nobody else anything', async () => {
+  const owner = await signIn(OWNER), a = await invited(owner, 'Counted'), b = await invited(owner, 'Quiet')
+  const stats = async () => (await call('stats', undefined, owner)).d, of = (s: any, name: string) => s.households.find((h: any) => h.name === name)
+  const before = await stats()
+  assert.equal(of(before, 'Counted').totals.last, null) // signing up alone isn't use
+  await recipes(a.cookie, [recipe('pub', { shared: true, title: 'Public pie' }), recipe('hid', { title: 'HIDDEN pie' }), recipe('gone')])
+  await recipes(a.cookie, [{ id: 'gone', v: null }]); await sync(a.cookie, 'HIDDEN-item')
+  const id = (await shared(owner)).find(s => s.recipe.title === 'Public pie').id
+  await recipes(b.cookie, [recipe('copy1', { fromId: id }), recipe('copy2', { fromId: id }), recipe('odd', { fromId: 'HIDDEN-id' }), recipe('odder', { fromId: { HIDDEN: 1 } })])
+  await recipes(a.cookie, [recipe('own-copy', { fromId: id })])
+  await call('import/scan', { images: [{ type: 'image/png', data: 'AA' }], careful: true }, a.cookie)
+  const s = await stats(), t = of(s, 'Counted')
+  assert.deepEqual([t.shared, t.totals.recipes, t.totals.last, t.mine], [1, 3, s.days[29], false])
+  assert.equal(s.saved.find((x: any) => x.id === id).copies, 1) // two copies in one household count once, and the sharer's own don't
+  assert.equal(s.reads[29] - before.reads[29], t.totals.today); assert.equal(t.totals.today, t.totals.month)
+  assert.equal(s.days.length, 30); assert.ok(s.active[29] >= 2)
+  const raw = JSON.stringify(s), house = a.cookie.slice(3).split('.')[0]
+  assert.ok(!/HIDDEN|PRIVATE/.test(raw) && !raw.includes(house) && !raw.includes(a.code), raw)
+  assert.equal((await call('stats', undefined, a.cookie)).status, 404)
+  assert.equal((await call('stats')).status, 401)
+  assert.equal((await call('stats', undefined, owner.replace('ts=', `ts=${house}.`))).status, 401)
+  await call('friends/remove', { id: house }, owner)
+  assert.equal(of(await stats(), 'Counted'), undefined)
 })

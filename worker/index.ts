@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { publicRecipe, type PublicRecipe, type Shared } from '../src/shared.ts'
+import { lastDays, type HouseStats, type Stats } from '../src/stats.ts'
 import { validOps, type Op } from '../src/sync.ts'
 import { ImportError, readFree, readKitchen, readLook, readRecipe, type Photo, type Reader } from './claude.ts'
 import { fromHtml, pageText } from './recipe.ts'
@@ -48,7 +49,8 @@ export class Household extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS friends (id TEXT PRIMARY KEY, name TEXT, key TEXT UNIQUE, since INTEGER);
       CREATE TABLE IF NOT EXISTS invites (id INTEGER PRIMARY KEY, name TEXT, key TEXT UNIQUE, until INTEGER, used INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS out (id TEXT PRIMARY KEY, todo INTEGER);
-      CREATE TABLE IF NOT EXISTS shared (id TEXT PRIMARY KEY, house TEXT, rid TEXT, v TEXT, UNIQUE (house, rid));`)
+      CREATE TABLE IF NOT EXISTS shared (id TEXT PRIMARY KEY, house TEXT, rid TEXT, v TEXT, UNIQUE (house, rid));
+      CREATE TABLE IF NOT EXISTS days (d TEXT PRIMARY KEY, reads INTEGER DEFAULT 0);`)
   }
   house = ''
   opened = false
@@ -90,6 +92,7 @@ export class Household extends DurableObject<Env> {
       if (!name) return json({ error: 'Give your household a name.' }, 422)
       this.keep('name', name); return json({ name })
     }
+    if (home && path === '/api/stats') return json(await this.stats())
     if (path === '/api/house') return json(home ? this.friends() : { name: this.info('name'), code })
     if (home && path.startsWith('/api/friends/') && req.method === 'POST') return this.manage(path.slice(13), req, url.origin)
     return json({ error: 'Not found' }, 404)
@@ -147,7 +150,7 @@ export class Household extends DurableObject<Env> {
     return json({ ok: true }, 200, { 'set-cookie': cookie })
   }
 
-  // ---- friends' households, looked after by the owner's. The owner's app sees their names, never their data ----
+  // ---- friends' households, looked after by the owner's. The owner's app sees their names and usage totals, never what's in their data ----
   friends() {
     return { friends: this.sql.exec('SELECT id, name, since FROM friends ORDER BY since').toArray(),
       invites: this.sql.exec('SELECT id, name, until FROM invites WHERE used = 0 AND until > ? ORDER BY id', Date.now()).toArray() }
@@ -222,6 +225,7 @@ export class Household extends DurableObject<Env> {
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     let m: { t?: string; cs?: unknown; since?: unknown; ops?: unknown; ks?: unknown }
     try { m = JSON.parse(raw as string) } catch { return }
+    if (m.t === 'hello' || m.t === 'ops') this.count(0)
     if (m.t === 'hello') {
       const seq = this.seq()
       let since = Number(m.since) || 0
@@ -303,6 +307,38 @@ export class Household extends DurableObject<Env> {
   }
   webSocketClose(ws: WebSocket) { try { ws.close() } catch { /* already closed */ } }
 
+  // ---- totals for the owner's dashboard ----
+  /** Notes that this household was used today, and any readings it spent. */
+  count(reads: number) { this.sql.exec('INSERT INTO days VALUES (?1, ?2) ON CONFLICT (d) DO UPDATE SET reads = reads + ?2', lastDays(1)[0], reads) }
+  /** All the owner's household ever asks of another one: numbers, plus which shared recipes it has saved so they can be added up. */
+  async totals(): Promise<HouseStats> {
+    this.ready()
+    const days = Object.fromEntries(this.sql.exec<{ d: string; reads: number }>('SELECT d, reads FROM days WHERE d >= ?', lastDays(30)[0]).toArray().map(r => [r.d, r.reads]))
+    const ends = this.sql.exec<{ a: string | null; b: string | null }>('SELECT min(d) a, max(d) b FROM days').one()
+    return { days, first: ends.a, last: ends.b, bytes: this.sql.databaseSize,
+      recipes: this.sql.exec<{ n: number }>("SELECT count(*) n FROM rec WHERE c = 'recipes' AND v IS NOT NULL").one().n,
+      saved: this.sql.exec<{ f: string }>("SELECT DISTINCT json_extract(v, '$.fromId') f FROM rec WHERE c = 'recipes' AND v IS NOT NULL AND json_type(v, '$.fromId') = 'text'").toArray().map(r => r.f) }
+  }
+  async stats(): Promise<Stats> {
+    await this.publish().catch(e => console.error(e))
+    const friends = this.sql.exec<{ id: string; name: string }>('SELECT id, name FROM friends ORDER BY since').toArray()
+    const houses = [{ id: 'home', name: this.info('name') }, ...friends]
+    const got = await Promise.all(houses.map(h => (h.id === 'home' ? this.totals() : household(this.env, h.id).totals()).catch(e => { console.error(e); return null })))
+    const spent = (k: string, limit: number) => {
+      const r = this.sql.exec<{ v: number; at: number }>('SELECT v, at FROM meta WHERE k = ?', k).toArray()[0], live = r && Date.now() - r.at < 864e5
+      return { used: live ? r.v : 0, limit, until: live ? r.at + 864e5 : null }
+    }
+    const days = lastDays(30), today = days[29], shared = this.sql.exec<{ id: string; house: string; title: string }>("SELECT id, house, json_extract(v, '$.title') title FROM shared ORDER BY rowid DESC").toArray()
+    const each = shared.map(s => ({ id: s.id, title: s.title, by: houses.find(h => h.id === s.house)?.name || '', mine: s.house === 'home',
+      copies: got.filter((g, i) => houses[i].id !== s.house && g?.saved.includes(s.id)).length }))
+    return { readings: spent('scan', IMPORTS_PER_DAY), friends: spent('friends', ALL_FRIENDS_IMPORTS), days,
+      reads: days.map(d => got.reduce((n, g) => n + (g?.days[d] ?? 0), 0)), active: days.map(d => got.filter(g => g && d in g.days).length),
+      first: got.flatMap(g => g?.first ?? []).sort()[0] ?? null,
+      households: houses.map((h, i) => { const g = got[i]; return { name: h.name, mine: h.id === 'home', shared: shared.filter(s => s.house === h.id).length,
+        totals: g && { recipes: g.recipes, last: g.last, bytes: g.bytes, today: g.days[today] ?? 0, month: Object.values(g.days).reduce((a, b) => a + b, 0) } } }),
+      shared: shared.length, newest: each.slice(0, 5), saved: each.filter(s => s.copies).sort((a, b) => b.copies - a.copies).slice(0, 5) }
+  }
+
   // ---- recipe import ----
   async importing(run: () => Promise<Response>) {
     try { return await run() } catch (e) {
@@ -313,6 +349,7 @@ export class Household extends DurableObject<Env> {
   async limit(by = 1) {
     const home = this.house === 'home'
     if (!this.allow('scan', home ? IMPORTS_PER_DAY : FRIEND_IMPORTS, 864e5, by) || !home && !await household(this.env, 'home').friendImport(by)) throw new ImportError(by > 1 ? "There isn't enough photo reading left for that today. Try again tomorrow." : "That's the limit for today. Try again tomorrow.")
+    this.count(by)
   }
   async free(by = 1) { await this.limit(by); return this.env.AI as unknown as Reader }
   /** Claude if the owner has a key, which only their own household spends. Otherwise Cloudflare's free allowance. */

@@ -12,6 +12,7 @@ import { Plan } from './Plan.tsx'
 import { Kitchen } from './Kitchen.tsx'
 import { Cook } from './Cook.tsx'
 import { ShareSeveral, SharedPage } from './Sharing.tsx'
+import { Dashboard } from './Dashboard.tsx'
 import { HouseholdPage, Join } from './Household.tsx'
 import { Icon, Timers, useRoute } from './ui.tsx'
 
@@ -33,11 +34,11 @@ function App() {
   useEffect(() => { if (!demo && page === 'join') { setInvite(id); history.replaceState(null, '', '#/list') } }, [page, id])
   if (!demo && (invite || page === 'join')) return <Join token={invite || id} done={() => setInvite('')} />
   if (!demo && (net === 'login' || net === 'setup')) return <Gate setup={net === 'setup'} />
-  const tab = page === 'recipe' || page === 'edit' || page === 'make' || page === 'batch' || page === 'books' || page === 'shared' || page === 'share' ? 'recipes' : page === 'household' ? 'kitchen' : page
+  const tab = page === 'recipe' || page === 'edit' || page === 'make' || page === 'batch' || page === 'books' || page === 'shared' || page === 'share' ? 'recipes' : page === 'household' || page === 'dashboard' ? 'kitchen' : page
   const cook = page === 'cook'
   return <div className={cook ? 'app full' : 'app'}>
     <div className="view">{cook ? <Cook key={id} id={id} servings={+n} /> : page === 'recipe' ? <RecipePage key={route} id={id} servings={+n} /> : page === 'edit' ? <EditRecipe key={id} id={id} />
-      : page === 'recipes' ? <Recipes /> : page === 'make' ? <Make /> : page === 'batch' ? <BatchPage /> : page === 'books' ? <Books key={route} name={id} /> : page === 'plan' ? <Plan /> : page === 'shared' && !demo ? <SharedPage key={route} id={id} /> : page === 'share' && !demo ? <ShareSeveral /> : page === 'household' && !demo ? <HouseholdPage /> : page === 'kitchen' ? <Kitchen /> : <Shop />}</div>
+      : page === 'recipes' ? <Recipes /> : page === 'make' ? <Make /> : page === 'batch' ? <BatchPage /> : page === 'books' ? <Books key={route} name={id} /> : page === 'plan' ? <Plan /> : page === 'shared' && !demo ? <SharedPage key={route} id={id} /> : page === 'share' && !demo ? <ShareSeveral /> : page === 'dashboard' && !demo ? <Dashboard /> : page === 'household' && !demo ? <HouseholdPage /> : page === 'kitchen' ? <Kitchen /> : <Shop />}</div>
     {!cook && <div className="foot">{demo && <p className="net">Preview with sample data. This copy does not sync.</p>}{!demo && net === 'offline' && <p className="net" role="status">Offline. Changes are saved here and shared later.</p>}<Timers /><nav className="tabs" aria-label="Main">{TABS.map(([to, t, ic]) => <a key={to} href={`#/${to}`} aria-current={tab === to ? 'page' : undefined}><Icon n={ic} />{t}{to === 'list' && left > 0 && <em aria-label={`${left} items`}>{left}</em>}</a>)}</nav></div>}
     {toast && <div className="toast" role="status" key={toast.n}><span>{toast.msg}</span>{toast.undo && <button onClick={toast.undo}>Undo</button>}</div>}
   </div>

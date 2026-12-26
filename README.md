@@ -22,9 +22,13 @@ Changing `HOUSEHOLD_CODE` signs every phone out. Photo scanning uses Cloudflare'
 
 The household that signs in with `HOUSEHOLD_CODE` is the owner's. From Kitchen, the three dots, Friends and family, it can invite up to 20 others. A link works once, for 7 days, and gives that household its own code.
 
-- Each household is its own Durable Object with its own database, so nothing is shared between them. The owner's app shows friends' names only, but their data does sit in the owner's Cloudflare account.
+- Each household is its own Durable Object with its own database, so nothing is shared between them. The owner's app shows friends' names and usage totals only, but their data does sit in the owner's Cloudflare account.
 - Friends always use the free readers, never the owner's Claude key: 10 a day each and 30 between them, inside the overall 80.
 - The owner can make a new code for a household that lost theirs, or remove a household, which deletes its data for good.
+
+### Dashboard
+
+The owner's household has a dashboard at Kitchen, the three dots, Dashboard. Each household keeps its own daily count of readings and use (UTC days, `days` table); `totals()` is the only thing the owner's household asks of the others for it, and returns numbers, dates and the ids of shared recipes they saved. History starts when this version is first deployed.
 
 ### Shared recipes
 

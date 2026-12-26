@@ -33,7 +33,8 @@ function Ours() {
   const [d, setD] = useState<{ name: string; code: string }>(), { run, error } = useAsk()
   useEffect(() => { void run(async () => setD(await house('house'))) }, [])
   return <>{error}{d && <><h2>{d.name}</h2><p>Everyone at home signs in with this code and sees the same lists and recipes. Only give it to people you live with.</p>
-    <PassOn show={d.code} text={codeText(d.code)} /><p className="hint">Keep a copy somewhere safe. If you lose it, whoever invited you can make a new one.</p></>}</>
+    <PassOn show={d.code} text={codeText(d.code)} /><p className="hint">Keep a copy somewhere safe. If you lose it, whoever invited you can make a new one.</p>
+    <p className="hint">Whoever invited you runs this app. They can see your household's name, when it was last used, how much it stores, how many recipes and photo readings it has, and how often shared recipes are saved. The app doesn't show them your lists or private recipes.</p></>}</>
 }
 
 type Open = { what: 'invite' } | { what: 'link'; name: string; link: string; days: number } | { what: 'friend' | 'remove' | 'recode'; f: Friend } | { what: 'code'; f: Friend; code: string }
@@ -74,7 +75,7 @@ export function Join({ token, done }: { token: string; done: () => void }) {
       : net === 'login' ? <><p>You've been invited to share shopping, recipes, meal plans and your kitchen with the people you live with.</p>
         <form onSubmit={e => { e.preventDefault(); void run(async () => setMade(await house('join', { token, name }))) }}><label className="field">Name your household<input required maxLength={40} value={name} onChange={e => setName(e.target.value)} placeholder="The Smiths" /></label>
           {error}<button className="btn" disabled={busy}>{busy ? 'Setting up…' : 'Create our household'}</button></form>
-        <p className="hint">Whoever invited you runs this app. They see your household's name but not your lists or recipes in the app, although everything is stored in their account.</p></>
+        <p className="hint">Whoever invited you runs this app. They can see your household's name, when it was last used, how much it stores, how many recipes and photo readings it has, and how often shared recipes are saved. The app doesn't show them your lists or private recipes, although everything is stored in their account.</p></>
       : net === 'starting' ? <p>Opening your invite…</p>
       : net === 'offline' ? <p>This needs a connection. It will open when you are back online.</p>
       : net === 'setup' ? <p>This app isn't ready yet. Ask whoever invited you.</p>
