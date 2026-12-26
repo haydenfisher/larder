@@ -49,7 +49,7 @@ function Friends() {
   const recode = (f: Friend) => act.run(async () => { const r = await house<{ code: string }>('friends/code', { id: f.id }); setOpen({ what: 'code', f, ...r }) })
   const sheet = (title: string, body: ReactNode) => <Sheet key={open!.what} title={title} onClose={() => show(null)}>{body}{act.error}</Sheet>
   return <>
-    <p>Invite people to have their own Two Spoons. Each household has its own lists, recipes, plan and kitchen, and can't see yours.</p>
+    <p>Invite people to have their own Two Spoons. Each household has its own lists, recipes, plan and kitchen, and can't see yours. Recipes you choose to share go into one collection that every household can see.</p>
     <button className="btn wide" onClick={() => show({ what: 'invite' })}>Invite a household</button>
     {page.error}
     {d && d.friends.length > 0 && <section><h2>Households</h2><ul className="rows">{d.friends.map(f => <li key={f.id}><button className="name" onClick={() => show({ what: 'friend', f })}><b>{f.name}</b><small>Joined {day(f.since)}</small></button><Icon n="next" s={20} /></li>)}</ul></section>}

@@ -26,6 +26,10 @@ The household that signs in with `HOUSEHOLD_CODE` is the owner's. From Kitchen, 
 - Friends always use the free readers, never the owner's Claude key: 10 a day each and 30 between them, inside the overall 80.
 - The owner can make a new code for a household that lost theirs, or remove a household, which deletes its data for good.
 
+### Shared recipes
+
+Any household can share recipes into one collection that every household sees, and save its own copy of anything there. A recipe is shared while its record has `shared: true`; the household's server passes on edits and removals. `src/shared.ts` lists the only fields that leave a household, so notes, ratings and cooking history never do. The owner can remove anything from the collection.
+
 To run it locally, put `HOUSEHOLD_CODE=...` in `.dev.vars` (never committed), then `npm start`.
 
 ## Bring recipes from AnyList

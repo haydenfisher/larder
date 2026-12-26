@@ -8,6 +8,8 @@ export type Recipe = {
   book?: string; page?: number // undefined book: saved before books had their own box, see bookOf
   cooked?: string; cooks?: string[] // the last date, and every date
   ratings?: Record<string, number> // 1 to 5, by name
+  shared?: boolean // in the collection all households see
+  from?: string; fromId?: string // copied from another household's shared recipe
 }
 export type ListItem = { id: string; name: string; amounts: Amount[]; aisle: string; done: boolean }
 export type Meal = { id: string; date: string; recipeId?: string; text?: string; servings: number }

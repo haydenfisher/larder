@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { uid, type Recipe } from './lib.ts'
 import { bookOf, books, spellBook } from './meals.ts'
-import { say, set, useStore } from './store.ts'
+import { demo, say, set, useStore } from './store.ts'
+import { ShareSwitch } from './Sharing.tsx'
 import { Dish, dishBg, go, Icon, Sheet } from './ui.tsx'
 
 export const bookLink = (name: string) => `books/${encodeURIComponent(name)}`
@@ -21,10 +22,10 @@ export const PageField = ({ value, set }: { value?: number; set: (n?: number) =>
 /** Note where a recipe is without copying it out. */
 export function QuickBook({ book: from = '', done }: { book?: string; done: () => void }) {
   const { recipes } = useStore()
-  const [book, setBook] = useState(from), [page, setPage] = useState<number>(), [name, setName] = useState(''), [ings, setIngs] = useState('')
+  const [book, setBook] = useState(from), [page, setPage] = useState<number>(), [name, setName] = useState(''), [ings, setIngs] = useState(''), [shared, setShared] = useState(false)
   const save = (more: boolean) => {
     const lines = ings.split(ings.includes('\n') ? '\n' : ',').map(s => s.trim()).filter(Boolean)
-    const r: Recipe = { id: uid(), title: name.trim(), serves: 2, mins: 0, tags: [], ings: lines, steps: [], source: '', notes: '', fav: false, art: Math.floor(Math.random() * 8), book: spellBook(recipes, book), page }
+    const r: Recipe = { id: uid(), title: name.trim(), serves: 2, mins: 0, tags: [], ings: lines, steps: [], source: '', notes: '', fav: false, art: Math.floor(Math.random() * 8), book: spellBook(recipes, book), page, ...(shared ? { shared } : {}) }
     set({ recipes: [r, ...recipes] }, `${r.title} saved`)
     if (more) { setPage(undefined); setName(''); setIngs(''); document.getElementById('quick-name')?.focus() } else { done(); go(`recipe/${r.id}`) }
   }
@@ -33,6 +34,7 @@ export function QuickBook({ book: from = '', done }: { book?: string; done: () =
     <div className="named"><label className="field">Recipe name<input id="quick-name" required value={name} onChange={e => setName(e.target.value)} /></label><PageField value={page} set={setPage} /></div>
     <label className="field">Main ingredients<textarea rows={2} value={ings} onChange={e => setIngs(e.target.value)} placeholder="Chicken thighs, lemons, rice" /></label>
     <p className="hint">Ingredients are optional. They let this recipe show up in "What can we make?" and go on the shopping list.</p>
+    {!demo && <ShareSwitch on={shared} set={setShared} />}
     <button className="btn wide" disabled={!book.trim()}>Save</button><button id="quick-more" className="btn quiet wide" disabled={!book.trim()}>Save and add another</button>
   </form>
 }

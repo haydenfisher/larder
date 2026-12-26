@@ -125,3 +125,63 @@ test("friends can't use up the owner's photo readings", async () => {
   for (let i = 0; i < 50; i++) assert.equal(await scan(owner), false)
   assert.equal(await scan(owner), true) // 80 in all
 })
+
+/** Sends changes as a phone would, then returns the household's recipes as another phone would see them. */
+function recipes(cookie: string, ops: { id: string; v: object | null }[] = []) {
+  return new Promise<Record<string, any>>((ok, no) => {
+    const ws = new WebSocket(base.replace('http', 'ws') + '/api/sync', { headers: { cookie, origin: base } } as any), got: Record<string, any> = {}
+    const t = setTimeout(() => no(new Error('No reply')), 8000), done = () => { clearTimeout(t); ws.close(); ok(got) }
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', since: 0, cs: ['recipes'] }))
+    ws.onmessage = e => {
+      const m = JSON.parse(e.data)
+      if (m.t === 'ops') for (const o of m.ops) got[o.id] = o.v
+      if (m.t === 'ready') ops.length ? ws.send(JSON.stringify({ t: 'ops', ks: ['k'], ops: ops.map(o => ({ c: 'recipes', ...o })) })) : done()
+      if (m.t === 'ack') done()
+    }
+  })
+}
+const recipe = (id: string, more = {}) => ({ id, v: { id, title: 'Soup ' + id, serves: 2, mins: 10, tags: [], ings: ['1 leek'], steps: ['Cook.'], source: '', art: 1, notes: 'PRIVATE', fav: true, ratings: { PRIVATE: 5 }, cooks: ['2026-01-01'], ...more } })
+const shared = async (c: string) => (await call('shared', undefined, c)).d.recipes as any[]
+const titles = async (c: string) => (await shared(c)).map(s => s.recipe.title).sort()
+
+test('shared recipes reach every household, and nothing private does', async () => {
+  const owner = await signIn(OWNER), a = await invited(owner, 'Sharers'), b = await invited(owner, 'Readers')
+  await recipes(a.cookie, [recipe('one', { shared: true }), recipe('two'), recipe('three', { shared: 'yes' })])
+  await recipes(owner, [recipe('ours', { shared: true })])
+  for (const c of [owner, a.cookie, b.cookie]) assert.deepEqual(await titles(c), ['Soup one', 'Soup ours'])
+  const seen = await shared(b.cookie), id = a.cookie.slice(3).split('.')[0]
+  assert.ok(!/PRIVATE|cooks|fav|notes|ratings/.test(JSON.stringify(seen)) && !JSON.stringify(seen).includes(id))
+  assert.deepEqual(seen.map(s => [s.by, s.mine]).sort(), [['Our host', false], ['Sharers', false]])
+  assert.deepEqual((await shared(a.cookie)).map(s => s.mine).sort(), [false, true])
+  assert.equal((await call('shared')).status, 401)
+  assert.equal((await call('house/name', { name: 'The Hosts' }, owner)).status, 200)
+  assert.ok((await shared(b.cookie)).some(s => s.by === 'The Hosts'))
+  assert.equal((await call('house/name', { name: 'Not mine' }, b.cookie)).status, 404)
+})
+
+test('only the household that shared a recipe, or the owner, can change or remove it', async () => {
+  const owner = await signIn(OWNER), a = await invited(owner, 'A'), b = await invited(owner, 'B')
+  await recipes(owner, [{ id: 'ours', v: null }]) // deleting a recipe takes it out
+  for (const s of await shared(owner)) await call('friends/unshare', { id: s.id }, owner)
+  assert.deepEqual(await titles(owner), [])
+  await recipes(a.cookie, [recipe('x', { shared: true }), recipe('y', { shared: true }), recipe('z', { shared: true })])
+  const before = (await shared(b.cookie)).find(s => s.recipe.title === 'Soup x')
+  await recipes(b.cookie, [recipe('x', { title: 'Hijacked' }), { id: 'y', v: null }]) // the same ids in another household
+  assert.equal((await call('friends/unshare', { id: before.id }, b.cookie)).status, 404)
+  assert.deepEqual(await titles(b.cookie), ['Soup x', 'Soup y', 'Soup z'])
+  await recipes(a.cookie, [recipe('x', { shared: true, title: 'Better soup' }), recipe('y')])
+  assert.deepEqual(await titles(b.cookie), ['Better soup', 'Soup z'])
+  assert.equal((await shared(b.cookie)).find(s => s.recipe.title === 'Better soup').id, before.id) // saved copies still match it
+  await call('friends/unshare', { id: before.id }, owner)
+  assert.deepEqual(await titles(b.cookie), ['Soup z'])
+  const kept = (await recipes(a.cookie)).x
+  assert.deepEqual([kept.title, kept.notes, kept.shared], ['Better soup', 'PRIVATE', undefined]) // still theirs, just not shared
+  await call('friends/remove', { id: a.cookie.slice(3).split('.')[0] }, owner)
+  assert.deepEqual(await titles(b.cookie), [])
+})
+
+test('sharing a whole collection at once works', async () => {
+  const owner = await signIn(OWNER), a = await invited(owner, 'Many')
+  await recipes(a.cookie, Array.from({ length: 130 }, (_, i) => recipe('m' + i, { shared: true })))
+  assert.equal((await shared(owner)).length, 130)
+})

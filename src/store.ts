@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { addToList, aisleOf, findStock, foodId, isFood, placeFor, uid, upsertFood, type Amount, type Level, type Stock } from './lib.ts'
 import { cooksOf, withCooks } from './meals.ts'
+import type { Shared } from './shared.ts'
 import type { Look } from './look.ts'
 import { RECIPES, seed, type State } from './data.ts'
 import { apply, COLLECTIONS, diff, enqueue, refill, validOps, type Op, type Queued } from './sync.ts'
@@ -47,6 +48,8 @@ export const addSamples = () => set({ recipes: [...state.recipes, ...RECIPES.fil
 export type Net = 'starting' | 'login' | 'offline' | 'live' | 'setup'
 let net: Net = 'starting', scanner = 'Cloudflare', owner = localStorage.getItem('two-spoons-house') === 'home'
 export const isOwner = () => owner
+let ourName = ''
+export const named = () => !owner || !!ourName
 export const useNet = () => useSyncExternalStore(sub, () => net)
 export const scannedBy = () => scanner
 const setNet = (x: Net) => { if (net !== x) { net = x; emit() } }
@@ -85,11 +88,11 @@ export async function connect() {
     if (r.status === 401) return setNet('login')
     if (r.status === 503) return setNet('setup')
     if (!r.ok) throw 0
-    const me = await r.json() as { reader?: string; build?: string; house?: string }
+    const me = await r.json() as { reader?: string; build?: string; house?: string; name?: string }
     // Never mix households: what was saved here for another one is dropped before anything is sent. Phones from before there were several are the owner's.
     const now = me.house ?? 'home', was = localStorage.getItem(HOUSE) ?? 'home'
     if (now !== was) forget()
-    localStorage.setItem(HOUSE, now); owner = now === 'home'
+    localStorage.setItem(HOUSE, now); owner = now === 'home'; ourName = me.name ?? ''
     scanner = me.reader ?? scanner; newest = me.build ?? newest; update()
     const s = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/sync`)
     ready = false
@@ -133,7 +136,7 @@ export async function login(code: string): Promise<string | null> {
 /** Remove everything this phone holds for the household. */
 function forget() {
   state = empty(); for (const k of [KEY, QUEUE, SINCE, HOUSE, BEFORE]) localStorage.removeItem(k)
-  hold.clear(); setMe('')
+  hold.clear(); setMe(''); pool = null
 }
 export async function logout() {
   try { await post('/api/logout', {}) } catch { return say("Couldn't sign out while offline") }
@@ -150,6 +153,13 @@ export async function house<T>(path: string, body?: object): Promise<T> {
   if (!r.ok) throw new Error(d.error)
   return d
 }
+export const nameUs = async (name: string) => { ourName = (await house<{ name: string }>('house/name', { name })).name }
+// ---- recipes shared between households ----
+let pool: Shared[] | null = null
+export const pooled = () => pool
+export const loadShared = async () => pool = (await house<{ recipes: Shared[] }>('shared')).recipes
+/** The record carries the choice, so it syncs, undoes and works offline like any other change. */
+export const share = (ids: string[], on: boolean, msg?: string) => set({ recipes: state.recipes.map(r => ids.includes(r.id) && !!r.shared !== on ? { ...r, shared: on || undefined } : r) }, msg)
 export const enter = () => { setNet('starting'); void connect() }
 async function ask<T>(kind: string, body: unknown): Promise<T> {
   let r: Response
@@ -233,6 +243,8 @@ export async function restore(file: File) {
   const d = await file.text().then(JSON.parse).catch(() => null)
   const ops = d?.app === 'two-spoons' ? COLLECTIONS.flatMap(c => (Array.isArray(d[c]) ? d[c] : []).map((v: { id: string }) => ({ c, id: v?.id, v }))) : []
   if (!ops.length || !ops.every(o => validOps([o]))) return say("That isn't a Two Spoons backup")
+  // What is shared now stays as it is: an old backup must not share something again.
+  for (const o of ops) if (o.c === 'recipes') o.v = { ...o.v, shared: state.recipes.find(r => r.id === o.id)?.shared } as typeof o.v
   set(apply(state, ops), 'Backup restored')
 }
 /** A drawing that finished after its recipe was saved. */

@@ -6,11 +6,13 @@ import { AfterCooking, History, Score, Stars } from './Cooked.tsx'
 import { IMPORTS } from './data.ts'
 import { addItems, demo, drawDish, importRecipe, lateLook, say, scannedBy, set, useStore } from './store.ts'
 import { batch, BatchNote } from './Batch.tsx'
+import { From, ShareButton, ShareSwitch, Source } from './Sharing.tsx'
 import { Frame, Pages, upload } from './Photo.tsx'
 import { Check, Dish, dishBg, go, Icon, Sheet, Stepper } from './ui.tsx'
 
 const FILTERS = ['All', 'Favourites', 'Top rated', 'Quick', 'Vegetarian']
 const BY_HAND = /^(cookbook scan|sample recipe)$/i
+let shareNext = false // while checking a batch, the last choice carries on to the next one
 let draft: Recipe | null = null // an import waiting to be checked
 let draftPages: string[] = [] // the framed photos it was read from
 let lastPhoto: File | null = null // the scanned page often shows the dish too
@@ -28,7 +30,7 @@ export function Recipes() {
     <header className="top">
       <div className="line"><h1>Recipes</h1><button className="yellow pill" onClick={() => setAdding(true)}><Icon n="plus" s={20} />Add recipe</button></div>
       <div className="add"><input id="find-recipe" type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search name, ingredient or book" aria-label="Search recipes" /></div>
-      <div className="chips"><a href="#/make">What can we make?</a><a href="#/books">Cookbooks</a>{FILTERS.map(x => <button key={x} aria-pressed={x === f} onClick={() => setF(x)}>{x}</button>)}</div>
+      <div className="chips"><a href="#/make">What can we make?</a><a href="#/books">Cookbooks</a>{!demo && <a href="#/shared">Friends' recipes</a>}{FILTERS.map(x => <button key={x} aria-pressed={x === f} onClick={() => setF(x)}>{x}</button>)}</div>
     </header>
     <main>
       <BatchNote />
@@ -98,7 +100,7 @@ export function EditRecipe({ id }: { id: string }) {
   const [r, setR] = useState((): Form => {
     const b: Recipe = old ?? (scan ? { ...scan.recipe!, id: '', notes: '', fav: false, art: Math.floor(Math.random() * 8) } : draft) ?? { id: '', title: '', serves: 2, mins: 30, tags: [], ings: [], steps: [], source: '', notes: '', fav: false, art: Math.floor(Math.random() * 8) }
     const from = bookOf(b) // books saved as a source move to their own box
-    return { ...b, ...from, source: b.book === undefined && (from.book || BY_HAND.test(b.source)) ? '' : b.source, i: b.ings.join('\n'), s: b.steps.join('\n\n'), t: b.tags.join(', ') }
+    return { ...b, ...from, source: b.book === undefined && (from.book || BY_HAND.test(b.source)) ? '' : b.source, i: b.ings.join('\n'), s: b.steps.join('\n\n'), t: b.tags.join(', '), ...(scan && shareNext ? { shared: true } : {}) }
   })
   const saved = useRef('') // set once saved, so a drawing still under way can catch up
   const up = (c: Partial<typeof r>) => setR(x => ({ ...x, ...c }))
@@ -106,7 +108,7 @@ export function EditRecipe({ id }: { id: string }) {
     const { i, s, t, ...rest } = r
     const lines = (x: string) => x.split('\n').map(l => l.trim()).filter(Boolean)
     const n: Recipe = { ...rest, id: old?.id ?? uid(), title: r.title.trim(), book: spellBook(recipes, r.book ?? ''), page: r.book?.trim() ? r.page : undefined, ings: lines(i), steps: lines(s), tags: t.split(',').map(x => x.trim()).filter(Boolean) }
-    draft = lastPhoto = null; saved.current = n.id
+    draft = lastPhoto = null; saved.current = n.id; shareNext = !!scan && waiting.length > 0 && !!r.shared
     set({ recipes: old ? recipes.map(x => x.id === n.id ? n : x) : [n, ...recipes] }, 'Recipe saved')
     if (!scan) return location.replace(`#/recipe/${n.id}`)
     batch.remove(scan.id)
@@ -135,6 +137,7 @@ export function EditRecipe({ id }: { id: string }) {
       <label className="field">Tags<input value={r.t} onChange={e => up({ t: e.target.value })} placeholder="Vegetarian, Quick" /></label>
       <label className="field">Source<input value={r.source} onChange={e => up({ source: e.target.value })} placeholder="A website, or who it came from" /></label>
       <label className="field">Our notes<textarea rows={3} value={r.notes} onChange={e => up({ notes: e.target.value })} /></label>
+      {!demo && !r.from && <ShareSwitch on={!!r.shared} set={on => up({ shared: on || undefined })} />}
       <button className="btn wide">{waiting.length ? 'Save and check next' : 'Save recipe'}</button>
       {old && <button type="button" className="btn quiet danger wide" onClick={() => { set({ recipes: recipes.filter(x => x.id !== id), plan: plan.filter(m => m.recipeId !== id) }, 'Recipe deleted'); location.replace('#/recipes') }}>Delete recipe</button>}
     </form>
@@ -158,15 +161,15 @@ export function RecipePage({ id, servings }: { id: string; servings?: number }) 
       <h1>{r.title}</h1>
       {book && <a className="inbook" href={`#/${bookLink(book)}`}><Icon n="book" s={20} /><span>{book}</span>{page && <b>Page {page}</b>}</a>}
       <p className="meta">{r.mins > 0 && <><Icon n="clock" s={18} />{r.mins} min</>}{r.tags.map(t => <span key={t}>{t}</span>)}</p>
-      <div className="acts">{r.steps.length > 0 && <a className="btn" href={`#/cook/${id}/${n}`}>Start cooking</a>}<button className={r.steps.length ? 'btn quiet' : 'btn'} onClick={() => setAte(true)}>We cooked this</button><button className="btn quiet" onClick={() => setDay(true)}>Plan it</button></div>
-      <Stars r={r} />
+      <div className="acts">{r.steps.length > 0 && <a className="btn" href={`#/cook/${id}/${n}`}>Start cooking</a>}<button className={r.steps.length ? 'btn quiet' : 'btn'} onClick={() => setAte(true)}>We cooked this</button><button className="btn quiet" onClick={() => setDay(true)}>Plan it</button><ShareButton r={r} /></div>
+      <From r={r} /><Stars r={r} />
       <div className="split">
         <section><div className="line"><h2>Ingredients</h2>{ings.length > 0 && <Stepper value={n} set={setN} label="Servings" />}</div>
           <ul className={ings.some(i => i.qty !== null) ? 'ings' : 'ings plain'}>{ings.map((i, k) => { const s = inKitchen(stock, i.name); return <li key={k}><b>{fmt(i)}</b><span>{i.name}{i.note && <small>, {i.note}</small>}</span>{have(stock, i.name) ? <em className={s?.level === 'low' ? 'low' : 'ok'}>{s?.level === 'low' ? 'Low' : 'Have it'}</em> : <em>Buy</em>}</li> })}</ul>
           {ings.length ? <button className="btn quiet wide" onClick={() => setBuy(true)}>Add to shopping list</button> : <p>None noted. <a className="inline" href={`#/edit/${id}`}>Add the main ones</a> to use this in shopping and suggestions.</p>}</section>
         <section><h2>Method</h2>{r.steps.length ? <ol className="steps">{r.steps.map((s, k) => <li key={k}>{s}</li>)}</ol> : <p>{book ? `Cook this one from the book${page ? `, page ${page}` : ''}.` : 'No method saved.'}</p>}
           {r.notes && <div className="note"><h3>Our notes</h3><p>{r.notes}</p></div>}
-          {source && <p className="hint">{source}</p>}<History r={r} /></section>
+          <Source text={source} /><History r={r} /></section>
       </div>
     </div>
     {buy && <BuySheet ings={ings} close={() => setBuy(false)} />}

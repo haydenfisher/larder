@@ -1,12 +1,13 @@
 import { DurableObject } from 'cloudflare:workers'
-import { validOps } from '../src/sync.ts'
+import { publicRecipe, type PublicRecipe, type Shared } from '../src/shared.ts'
+import { validOps, type Op } from '../src/sync.ts'
 import { ImportError, readFree, readKitchen, readLook, readRecipe, type Photo, type Reader } from './claude.ts'
 import { fromHtml, pageText } from './recipe.ts'
 
 type Env = { HOUSEHOLD: DurableObjectNamespace<Household>; HOUSEHOLD_CODE?: string; ANTHROPIC_API_KEY?: string; SCAN_MODEL: string; AI: Ai; ASSETS: Fetcher }
 // Counted in quick readings, each about 1% of the free daily allowance. The careful reader costs about four times as much.
 // Friends share that allowance, so they are capped to leave most of it for the owner's household.
-const IMPORTS_PER_DAY = 80, FRIEND_IMPORTS = 10, ALL_FRIENDS_IMPORTS = 30, CAREFUL = 4, MAX_FRIENDS = 20, INVITE_DAYS = 7
+const IMPORTS_PER_DAY = 80, FRIEND_IMPORTS = 10, ALL_FRIENDS_IMPORTS = 30, CAREFUL = 4, MAX_FRIENDS = 20, INVITE_DAYS = 7, MAX_SHARED = 1000
 const YEAR = 31_536_000, MAX_PAGE = 4_000_000, MAX_SCAN = 14_000_000
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
 const json = (body: unknown, status = 200, headers = {}) => Response.json(body, { status, headers: { 'cache-control': 'no-store', ...headers } })
@@ -45,9 +46,14 @@ export class Household extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER, at INTEGER);
       CREATE TABLE IF NOT EXISTS info (k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS friends (id TEXT PRIMARY KEY, name TEXT, key TEXT UNIQUE, since INTEGER);
-      CREATE TABLE IF NOT EXISTS invites (id INTEGER PRIMARY KEY, name TEXT, key TEXT UNIQUE, until INTEGER, used INTEGER DEFAULT 0);`)
+      CREATE TABLE IF NOT EXISTS invites (id INTEGER PRIMARY KEY, name TEXT, key TEXT UNIQUE, until INTEGER, used INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS out (id TEXT PRIMARY KEY, todo INTEGER);
+      CREATE TABLE IF NOT EXISTS shared (id TEXT PRIMARY KEY, house TEXT, rid TEXT, v TEXT, UNIQUE (house, rid));`)
   }
   house = ''
+  opened = false
+  /** Tables may be newer than this household, and another household's call can be what wakes it. */
+  ready() { if (!this.opened) { this.open(); this.opened = true } }
   info(k: string) {
     if (!this.sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'info'").toArray().length) return ''
     return this.sql.exec<{ v: string }>('SELECT v FROM info WHERE k = ?', k).toArray()[0]?.v ?? ''
@@ -55,7 +61,7 @@ export class Household extends DurableObject<Env> {
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url), path = url.pathname, house = req.headers.get('x-house')!, home = house === 'home'
-    if (home && !this.house) this.open()
+    if (home) this.ready()
     this.house = house
     const code = home ? this.env.HOUSEHOLD_CODE ?? '' : this.info('code')
     if (home && code.length < 10) return json({ error: 'Set HOUSEHOLD_CODE (10 or more characters) first.' }, 503)
@@ -66,7 +72,9 @@ export class Household extends DurableObject<Env> {
     if (path === '/api/join' && req.method === 'POST') return this.join(req)
     if (path === '/api/logout' && req.method === 'POST') return json({ ok: true }, 200, { 'set-cookie': this.cookie('', 0) })
     if (!code || !await this.signedIn(req, code)) return json({ error: 'Sign in' }, 401)
-    if (path === '/api/me') return json({ ok: true, house, build: await this.build(url.origin), scan: true, reader: home && this.env.ANTHROPIC_API_KEY ? 'Claude' : 'Cloudflare' })
+    this.ready()
+    if (!this.info('house')) this.keep('house', house) // so it knows itself when woken by a message
+    if (path === '/api/me') return json({ ok: true, house, name: this.info('name'), build: await this.build(url.origin), scan: true, reader: home && this.env.ANTHROPIC_API_KEY ? 'Claude' : 'Cloudflare' })
     if (path === '/api/sync' && socket) {
       const pair = new WebSocketPair()
       this.ctx.acceptWebSocket(pair[1])
@@ -76,10 +84,18 @@ export class Household extends DurableObject<Env> {
     if (path === '/api/import/scan' && req.method === 'POST') return this.importing(() => this.scan(req))
     if (path === '/api/import/kitchen' && req.method === 'POST') return this.importing(async () => { const { photos } = await this.photos(req); return json({ items: await readKitchen(await this.free(CAREFUL), photos) }) })
     if (path === '/api/import/drawing' && req.method === 'POST') return this.importing(async () => { const { photos, title, ings } = await this.photos(req); return json({ look: await readLook(await this.free(), photos[0], title, ings) }) })
+    if (path === '/api/shared') return json({ recipes: await this.browse(house) })
+    if (home && path === '/api/house/name' && req.method === 'POST') {
+      const name = label((await req.json<{ name?: unknown }>().catch(() => null))?.name)
+      if (!name) return json({ error: 'Give your household a name.' }, 422)
+      this.keep('name', name); return json({ name })
+    }
     if (path === '/api/house') return json(home ? this.friends() : { name: this.info('name'), code })
     if (home && path.startsWith('/api/friends/') && req.method === 'POST') return this.manage(path.slice(13), req, url.origin)
     return json({ error: 'Not found' }, 404)
   }
+
+  keep(k: string, v: string) { this.sql.exec('INSERT OR REPLACE INTO info VALUES (?, ?)', k, v) }
 
   /** The current app's script name, so open apps can tell when they are out of date. */
   async build(origin: string) {
@@ -148,10 +164,16 @@ export class Household extends DurableObject<Env> {
       return json({ link: `${origin}/#/join/${token}`, days: INVITE_DAYS })
     }
     if (what === 'cancel') { this.sql.exec('DELETE FROM invites WHERE id = ? AND used = 0', Number(id) || 0); return json({ ok: true }) }
+    if (what === 'unshare') { // the owner can take anything out of the collection
+      const s = this.sql.exec<{ house: string; rid: string }>('SELECT house, rid FROM shared WHERE id = ?', String(id)).toArray()[0]
+      if (s) { await (s.house === 'home' ? this : household(this.env, s.house)).retract(s.rid); this.sql.exec('DELETE FROM shared WHERE id = ?', String(id)) }
+      return json({ ok: true })
+    }
     if (typeof id !== 'string' || !FRIEND.test(id) || !this.sql.exec('SELECT 1 FROM friends WHERE id = ?', id).toArray().length) return json({ error: 'That household is no longer here.' }, 404)
     if (what === 'remove') {
       await household(this.env, id).erase()
       this.sql.exec('DELETE FROM friends WHERE id = ?', id)
+      this.sql.exec('DELETE FROM shared WHERE house = ?', id)
       return json({ ok: true })
     }
     if (what === 'code') {
@@ -214,18 +236,70 @@ export class Household extends DurableObject<Env> {
       ws.send(JSON.stringify({ t: 'ready', seq, fresh: fresh && !ops.length }))
     } else if (m.t === 'ops') {
       if (!validOps(m.ops)) { ws.send(JSON.stringify({ t: 'bad', ks: m.ks })); return }
-      const ops = m.ops.map(({ c, id, v }) => ({ c, id, v }))
-      let seq = this.seq()
-      this.ctx.storage.transactionSync(() => {
-        for (const o of ops) {
-          seq++
-          this.sql.exec('INSERT INTO rec VALUES (?1, ?2, ?3, ?4, ?4) ON CONFLICT (c, id) DO UPDATE SET v = ?3, seq = ?4', o.c, o.id, o.v && JSON.stringify(o.v), seq)
-        }
-      })
-      ws.send(JSON.stringify({ t: 'ack', ks: m.ks, seq }))
-      const out = JSON.stringify({ t: 'ops', ops, seq }), old = JSON.stringify({ t: 'ops', ops: ops.filter(o => o.c !== 'foods'), seq })
-      for (const other of this.ctx.getWebSockets()) if (other !== ws) try { other.send(other.deserializeAttachment()?.current ? out : old) } catch { /* closing */ }
+      this.change(m.ops.map(({ c, id, v }) => ({ c, id, v })), ws, m.ks)
     }
+  }
+  /** Save changes and pass them to every other phone in the household. */
+  change(ops: Op[], ws?: WebSocket, ks?: unknown) {
+    let seq = this.seq(), sharing = false
+    this.ctx.storage.transactionSync(() => {
+      for (const o of ops) {
+        seq++
+        this.sql.exec('INSERT INTO rec VALUES (?1, ?2, ?3, ?4, ?4) ON CONFLICT (c, id) DO UPDATE SET v = ?3, seq = ?4', o.c, o.id, o.v && JSON.stringify(o.v), seq)
+        if (o.c !== 'recipes') continue
+        if ((o.v as { shared?: unknown } | null)?.shared === true) { sharing = true; this.sql.exec('INSERT INTO out VALUES (?, 1) ON CONFLICT (id) DO UPDATE SET todo = todo + 1', o.id) }
+        else if (this.sql.exec('UPDATE out SET todo = todo + 1 WHERE id = ? RETURNING id', o.id).toArray().length) sharing = true
+      }
+    })
+    ws?.send(JSON.stringify({ t: 'ack', ks, seq }))
+    if (sharing) this.ctx.waitUntil(this.publish().catch(e => console.error(e))) // tried again when anyone here opens the collection
+    const out = JSON.stringify({ t: 'ops', ops, seq }), old = JSON.stringify({ t: 'ops', ops: ops.filter(o => o.c !== 'foods'), seq })
+    for (const other of this.ctx.getWebSockets()) if (other !== ws) try { other.send(other.deserializeAttachment()?.current ? out : old) } catch { /* closing */ }
+  }
+
+  // ---- the shared collection: kept by the owner's household, filled from each household's own records ----
+  // A recipe is shared while its record says so. "out" lists what has been passed on, with todo above 0 until the latest version has.
+  publishing: Promise<void> = Promise.resolve()
+  publish() { return this.publishing = this.publishing.catch(() => {}).then(() => this.sendOut()) }
+  async sendOut() {
+    const house = this.info('house'), to = house === 'home' ? this : household(this.env, 'home')
+    for (;;) {
+      const rows = this.sql.exec<{ id: string; todo: number; v: string | null }>("SELECT out.id, todo, v FROM out LEFT JOIN rec ON c = 'recipes' AND rec.id = out.id WHERE todo > 0 LIMIT 50").toArray()
+      if (!rows.length) return
+      const items = rows.map(r => { const v = r.v && JSON.parse(r.v); return { rid: r.id, recipe: v?.shared === true ? publicRecipe(v) : null } })
+      await to.collect(house, items)
+      rows.forEach((r, k) => { // unless it changed again meanwhile
+        if (items[k].recipe) this.sql.exec('UPDATE out SET todo = 0 WHERE id = ? AND todo = ?', r.id, r.todo)
+        else this.sql.exec('DELETE FROM out WHERE id = ? AND todo = ?', r.id, r.todo)
+      })
+    }
+  }
+  /** On the owner's household: take in what another one shares or stops sharing. */
+  async collect(house: string, items: { rid: string; recipe: PublicRecipe | null }[]) {
+    this.ready()
+    if (house !== 'home' && !this.sql.exec('SELECT 1 FROM friends WHERE id = ?', house).toArray().length) return
+    for (const { rid, recipe } of items) {
+      if (!recipe) { this.sql.exec('DELETE FROM shared WHERE house = ? AND rid = ?', house, rid); continue }
+      const v = JSON.stringify(recipe)
+      if (this.sql.exec('UPDATE shared SET v = ? WHERE house = ? AND rid = ? RETURNING id', v, house, rid).toArray().length) continue
+      if (this.sql.exec<{ n: number }>('SELECT count(*) n FROM shared WHERE house = ?', house).one().n < MAX_SHARED) this.sql.exec('INSERT INTO shared VALUES (?, ?, ?, ?)', random(16), house, rid, v)
+    }
+  }
+  /** On the owner's household: everything shared, newest first. Only names say whose it is. */
+  async collection(house: string): Promise<Shared[]> {
+    this.ready()
+    return this.sql.exec<{ id: string; house: string; name: string | null; v: string }>('SELECT shared.id, house, name, v FROM shared LEFT JOIN friends ON friends.id = house ORDER BY shared.rowid DESC').toArray()
+      .map(s => ({ id: s.id, by: s.name || this.info('name') || 'Our host', mine: s.house === house, recipe: JSON.parse(s.v) }))
+  }
+  async browse(house: string) {
+    await this.publish().catch(e => console.error(e))
+    return house === 'home' ? this.collection(house) : household(this.env, 'home').collection(house)
+  }
+  /** Stop sharing one of this household's recipes, here and on its phones. */
+  async retract(rid: string) {
+    this.ready()
+    const v = this.sql.exec<{ v: string | null }>("SELECT v FROM rec WHERE c = 'recipes' AND id = ?", rid).toArray()[0]?.v
+    if (v) { const { shared: _, ...rest } = JSON.parse(v); this.change([{ c: 'recipes', id: rid, v: rest }]) }
   }
   webSocketClose(ws: WebSocket) { try { ws.close() } catch { /* already closed */ } }
 
@@ -260,7 +334,8 @@ export class Household extends DurableObject<Env> {
       const dec = new TextDecoder(); let size = 0
       for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) { size += chunk.length; if (size > MAX_PAGE) throw new ImportError('That page is too large to read.'); html += dec.decode(chunk, { stream: true }) }
     } catch (e) { if (e instanceof ImportError) throw e; throw new ImportError("That page couldn't be opened. Check the link.") }
-    const source = u.hostname.replace(/^www\./, ''), found = fromHtml(html, source)
+    u.hash = ''
+    const source = u.href.length <= 500 ? u.href : u.origin, found = fromHtml(html, source)
     if (found) return json({ recipe: found })
     const text = pageText(html)
     if (text.length > 120_000) throw new ImportError('No recipe data on that page. Copy its text and use Paste text instead.')

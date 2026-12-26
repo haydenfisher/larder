@@ -25,3 +25,10 @@ export function toLook(x: unknown): Look | null {
   const plate = PLATES[r.plate!] ?? '#ffffff'
   return bits.length ? { bg: backdrop(base, plate, bits.reduce((t, b) => t + b[2], 0)), plate, base, bits, ...(r.vessel === 'tray' ? { tray: true } : {}) } : null
 }
+/** A drawing that came from another household, or null unless every part is as expected. */
+export function safeLook(x: unknown): Look | null {
+  const l = x as Partial<Look> | null, bg = hex(l?.bg), plate = hex(l?.plate), base = hex(l?.base)
+  if (!l || !bg || !plate || !base || !Array.isArray(l.bits) || !l.bits.length || l.bits.length > 7) return null
+  if (!l.bits.every(b => Array.isArray(b) && SHAPES.includes(b[0]) && hex(b[1]) && Number.isFinite(b[2]) && Number.isFinite(b[3]))) return null
+  return { bg, plate, base, bits: l.bits.map(([s, c, n, z]): Bit => [s, c, within(n, 1, 26), within(z, 2, 30)]), ...(l.tray === true ? { tray: true } : {}) }
+}
