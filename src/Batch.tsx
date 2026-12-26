@@ -43,9 +43,9 @@ export function BatchPage() {
     <div className="form">
       <BookField value={book} set={b => { setBook(b); batch.setBook(b) }} hint="Optional, saved with each recipe" />
       <label className={`btn file${ready.length ? ' quiet' : ''}`}>{items.length ? 'Add more photos' : 'Choose photos'}<input type="file" accept="image/*" multiple onChange={e => { const f = [...e.target.files ?? []]; e.target.value = ''; setOf(f.length); setTodo(f) }} /></label>
-      <p className="hint">{demo ? "In this preview every photo loads the same example recipe. Your photos aren't sent anywhere." : `Photos are sent to ${scannedBy()} to be read, and the app does not keep them. The free allowance covers roughly 15 to 20 recipes a day.`}</p>
+      <p className="hint">{demo ? "In this preview every photo loads the same example recipe. Your photos aren't sent anywhere." : `Photos are sent to ${scannedBy()} to be read, and the app does not keep them. The free allowance covers up to 80 recipes a day.`}</p>
       {ready.length > 0 && <a className="btn" href={`#/edit/scan-${ready[0].id}`}>{ready.length === 1 ? 'Check 1 recipe' : `Check ${ready.length} recipes`}</a>}
-      {going && <p role="status">Reading, up to a minute each. Keep the app open until they're done.</p>}
+      {going && <p role="status">Reading, about ten seconds each. Keep the app open until they're done.</p>}
       <ul className="rows batch">{items.map((i, k) => <li key={i.id}>
         {i.pages[0] ? <img src={i.pages[0]} alt="" /> : <i><Icon n="book" /></i>}
         <span><b>{i.recipe?.title ?? `Recipe ${k + 1}`}</b>
@@ -56,11 +56,11 @@ export function BatchPage() {
         {i.state !== 'reading' && <button className="ico" aria-label={`Remove ${i.recipe?.title ?? `recipe ${k + 1}`}`} onClick={() => { batch.remove(i.id); say('Scan removed', () => { batch.put([...batch.items, i]); batch.pump() }) }}><Icon n="x" s={20} /></button>}
       </li>)}</ul>
     </div>
-    {redo && <Sheet title="Frame the recipe" onClose={() => setRedo(null)}><Frame file={redo.file!} turns={turns} hint="Words upright, corners around just one recipe. Keep the page number in if it's close by." skip={() => { batch.remove(redo.id); setRedo(null) }}
+    {redo && <Sheet title="Frame the recipe" onClose={() => setRedo(null)}><Frame file={redo.file!} turns={turns} tight hint="Words upright, corners close around just one recipe. Small print is misread if the whole spread is left in. Include the page number." skip={() => { batch.remove(redo.id); setRedo(null) }}
       use={(p, t) => { turns = t; batch.edit(redo.id, { pages: [p] }); batch.retry(redo.id); setRedo(null) }} /></Sheet>}
     {todo.length > 0 && <Sheet title={of > 1 ? `Photo ${of - todo.length + 1} of ${of}` : 'Frame the recipe'} onClose={stop}>
       {batch.open() && <label className="join"><input type="checkbox" checked={joins} onChange={e => setJoins(e.target.checked)} />Same recipe as the last photo</label>}
-      <Frame key={todo.length} file={todo[0]} turns={turns} hint="Words upright, corners around just one recipe. Keep the page number in if it's close by." skip={bad => { if (bad) say("That photo couldn't be opened"); step() }}
+      <Frame key={todo.length} file={todo[0]} turns={turns} tight hint="Words upright, corners close around just one recipe. Small print is misread if the whole spread is left in. Include the page number." skip={bad => { if (bad) say("That photo couldn't be opened"); step() }}
         use={(p, t) => { turns = t; batch.addPage(p, todo[0], joins); step() }} /></Sheet>}
   </div>
 }

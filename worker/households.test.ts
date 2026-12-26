@@ -116,10 +116,12 @@ test('guessing is stopped for the guesser, not for everyone', async () => {
 })
 
 test("friends can't use up the owner's photo readings", async () => {
-  const owner = await signIn(OWNER), scan = async (c: string) => /limit for today/.test((await call('import/scan', { images: [{ type: 'image/png', data: 'AA' }] }, c)).d.error)
-  const [x, y, z] = [await invited(owner, 'X'), await invited(owner, 'Y'), await invited(owner, 'Z')].map(f => f.cookie)
-  for (const c of [x, y]) { for (let i = 0; i < 5; i++) assert.equal(await scan(c), false); assert.equal(await scan(c), true) } // 5 each
-  assert.equal(await scan(z), true) // 10 between them
-  for (let i = 0; i < 30; i++) assert.equal(await scan(owner), false)
-  assert.equal(await scan(owner), true) // 40 in all
+  const owner = await signIn(OWNER), scan = async (c: string, careful = false) => /limit for today|left for that today/.test((await call('import/scan', { images: [{ type: 'image/png', data: 'AA' }], careful }, c)).d.error)
+  const [x, y, z, last] = [await invited(owner, 'X'), await invited(owner, 'Y'), await invited(owner, 'Z'), await invited(owner, 'Last')].map(f => f.cookie)
+  for (const c of [x, y]) { for (let i = 0; i < 10; i++) assert.equal(await scan(c), false); assert.equal(await scan(c), true) } // 10 each
+  assert.deepEqual([await scan(z, true), await scan(z, true), await scan(z, true)], [false, false, true]) // a careful one counts as 4
+  assert.deepEqual([await scan(z), await scan(z), await scan(z)], [false, false, true])
+  assert.equal(await scan(last), true) // 30 between them
+  for (let i = 0; i < 50; i++) assert.equal(await scan(owner), false)
+  assert.equal(await scan(owner), true) // 80 in all
 })

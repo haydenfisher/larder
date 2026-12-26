@@ -4,8 +4,9 @@ import { ImportError, readFree, readKitchen, readLook, readRecipe, type Photo, t
 import { fromHtml, pageText } from './recipe.ts'
 
 type Env = { HOUSEHOLD: DurableObjectNamespace<Household>; HOUSEHOLD_CODE?: string; ANTHROPIC_API_KEY?: string; SCAN_MODEL: string; AI: Ai; ASSETS: Fetcher }
-// Friends' readings come out of the same free allowance, so they are capped to leave at least half for the owner's household.
-const IMPORTS_PER_DAY = 40, FRIEND_IMPORTS = 5, ALL_FRIENDS_IMPORTS = 10, MAX_FRIENDS = 20, INVITE_DAYS = 7
+// Counted in quick readings, each about 1% of the free daily allowance. The careful reader costs about four times as much.
+// Friends share that allowance, so they are capped to leave most of it for the owner's household.
+const IMPORTS_PER_DAY = 80, FRIEND_IMPORTS = 10, ALL_FRIENDS_IMPORTS = 30, CAREFUL = 4, MAX_FRIENDS = 20, INVITE_DAYS = 7
 const YEAR = 31_536_000, MAX_PAGE = 4_000_000, MAX_SCAN = 14_000_000
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
 const json = (body: unknown, status = 200, headers = {}) => Response.json(body, { status, headers: { 'cache-control': 'no-store', ...headers } })
@@ -73,7 +74,7 @@ export class Household extends DurableObject<Env> {
     }
     if (path === '/api/import/link' && req.method === 'POST') return this.importing(() => this.link(req, url.host))
     if (path === '/api/import/scan' && req.method === 'POST') return this.importing(() => this.scan(req))
-    if (path === '/api/import/kitchen' && req.method === 'POST') return this.importing(async () => { const { photos } = await this.photos(req); return json({ items: await readKitchen(await this.free(), photos) }) })
+    if (path === '/api/import/kitchen' && req.method === 'POST') return this.importing(async () => { const { photos } = await this.photos(req); return json({ items: await readKitchen(await this.free(CAREFUL), photos) }) })
     if (path === '/api/import/drawing' && req.method === 'POST') return this.importing(async () => { const { photos, title, ings } = await this.photos(req); return json({ look: await readLook(await this.free(), photos[0], title, ings) }) })
     if (path === '/api/house') return json(home ? this.friends() : { name: this.info('name'), code })
     if (home && path.startsWith('/api/friends/') && req.method === 'POST') return this.manage(path.slice(13), req, url.origin)
@@ -100,11 +101,11 @@ export class Household extends DurableObject<Env> {
     return crypto.subtle.verify('HMAC', await this.key(code), Uint8Array.from(sig.match(/../g)!, h => parseInt(h, 16)), new TextEncoder().encode('session ' + exp))
   }
   /** Count an event within a time window; false once the limit is reached. */
-  allow(k: string, limit: number, ms: number) {
+  allow(k: string, limit: number, ms: number, by = 1) {
     const now = Date.now(), row = this.sql.exec<{ v: number; at: number }>('SELECT v, at FROM meta WHERE k = ?', k).toArray()[0]
     const live = row && now - row.at < ms
-    if (live && row.v >= limit) return false
-    this.sql.exec('INSERT OR REPLACE INTO meta VALUES (?, ?, ?)', k, live ? row.v + 1 : 1, live ? row.at : now)
+    if (live && row.v + by > limit) return false
+    this.sql.exec('INSERT OR REPLACE INTO meta VALUES (?, ?, ?)', k, live ? row.v + by : by, live ? row.at : now)
     return true
   }
   /** Limits guesses from one place, and more loosely from everywhere. */
@@ -192,7 +193,7 @@ export class Household extends DurableObject<Env> {
   async recode(code: string) { this.sql.exec("UPDATE info SET v = ? WHERE k = 'code'", code); this.hangUp() }
   async erase() { this.hangUp(); await this.ctx.storage.deleteAll() }
   /** Counts a friend's reading against everyone's allowance. */
-  async friendImport() { return this.allow('friends', ALL_FRIENDS_IMPORTS, 864e5) && this.allow('scan', IMPORTS_PER_DAY, 864e5) }
+  async friendImport(by: number) { return this.allow('friends', ALL_FRIENDS_IMPORTS, 864e5, by) && this.allow('scan', IMPORTS_PER_DAY, 864e5, by) }
 
   // ---- syncing: the last change to a record wins; deletions are kept as empty records ----
   seq = () => this.sql.exec<{ s: number | null }>('SELECT max(seq) s FROM rec').one().s ?? 0
@@ -235,14 +236,14 @@ export class Household extends DurableObject<Env> {
       console.error(e); return json({ error: 'Something went wrong. Try again.' }, 500)
     }
   }
-  async limit() {
+  async limit(by = 1) {
     const home = this.house === 'home'
-    if (!this.allow('scan', home ? IMPORTS_PER_DAY : FRIEND_IMPORTS, 864e5) || !home && !await household(this.env, 'home').friendImport()) throw new ImportError("That's the limit for today. Try again tomorrow.")
+    if (!this.allow('scan', home ? IMPORTS_PER_DAY : FRIEND_IMPORTS, 864e5, by) || !home && !await household(this.env, 'home').friendImport(by)) throw new ImportError(by > 1 ? "There isn't enough photo reading left for that today. Try again tomorrow." : "That's the limit for today. Try again tomorrow.")
   }
-  async free() { await this.limit(); return this.env.AI as unknown as Reader }
+  async free(by = 1) { await this.limit(by); return this.env.AI as unknown as Reader }
   /** Claude if the owner has a key, which only their own household spends. Otherwise Cloudflare's free allowance. */
-  async read(photos: Photo[], ask: string, source: string) {
-    if (!this.env.ANTHROPIC_API_KEY || this.house !== 'home') return readFree(await this.free(), photos, ask, source)
+  async read(photos: Photo[], ask: string, source: string, careful = false) {
+    if (!this.env.ANTHROPIC_API_KEY || this.house !== 'home') return readFree(await this.free(careful ? CAREFUL : 1), photos, ask, source, careful)
     await this.limit()
     return readRecipe(this.env.ANTHROPIC_API_KEY, this.env.SCAN_MODEL, [...photos.map(p => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: p.type as typeof TYPES[number], data: p.data } })), { type: 'text', text: ask }], source)
   }
@@ -265,15 +266,15 @@ export class Household extends DurableObject<Env> {
     if (text.length > 120_000) throw new ImportError('No recipe data on that page. Copy its text and use Paste text instead.')
     return json({ recipe: await this.read([], `<page>\n${text}\n</page>\n\nCopy the recipe from this web page.`, source) })
   }
-  async photos(req: Request): Promise<{ photos: Photo[]; title: string; ings: string }> {
+  async photos(req: Request): Promise<{ photos: Photo[]; title: string; ings: string; careful: boolean }> {
     if (+(req.headers.get('content-length') ?? 0) > MAX_SCAN) throw new ImportError('Those photos are too large.')
-    const { images, title, ings } = await req.json<{ images?: Photo[]; title?: unknown; ings?: unknown }>().catch(() => ({ images: undefined, title: '', ings: '' }))
+    const { images, title, ings, careful } = await req.json<{ images?: Photo[]; title?: unknown; ings?: unknown; careful?: unknown }>().catch(() => ({ images: undefined, title: '', ings: '', careful: false }))
     if (!Array.isArray(images) || !images.length || images.length > 4) throw new ImportError('Add between 1 and 4 photos.')
     for (const i of images) if (!TYPES.some(t => t === i?.type) || typeof i.data !== 'string') throw new ImportError("That photo type isn't supported.")
-    return { photos: images.map(({ type, data }) => ({ type, data })), title: typeof title === 'string' ? title : '', ings: typeof ings === 'string' ? ings : '' }
+    return { photos: images.map(({ type, data }) => ({ type, data })), title: typeof title === 'string' ? title : '', ings: typeof ings === 'string' ? ings : '', careful: careful === true }
   }
   async scan(req: Request) {
-    const { photos } = await this.photos(req)
-    return json({ recipe: await this.read(photos, 'Copy the recipe from this cookbook.', '') })
+    const { photos, careful } = await this.photos(req)
+    return json({ recipe: await this.read(photos, 'Copy the recipe from this cookbook.', '', careful) })
   }
 }

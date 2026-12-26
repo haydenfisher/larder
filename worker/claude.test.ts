@@ -50,3 +50,8 @@ test('kitchen photos become a tidy list, and drawings are made safe', async () =
   assert.deepEqual(look, { bg: '#a8bfcb', plate: '#ffffff', base: '#aa7733', bits: [['leaf', '#00ff00', 26, 30]], tray: true })
   await assert.rejects(readLook(ai({ base: 'red', toppings: [] }), photo, ''), /could not be read/)
 })
+test('recipes go to the quick reader first, and only to the careful one when asked', async () => {
+  const used = async (careful: boolean, fail = false) => { const m: string[] = []; await readFree({ run: async model => { m.push(/qwen/.test(model) ? 'careful' : 'quick'); if (fail) throw new Error('3040: capacity'); return { response: good } } }, [], 'Copy.', 's', careful).catch(() => {}); return m }
+  assert.deepEqual(await used(false), ['quick']); assert.deepEqual(await used(false, true), ['quick', 'careful'])
+  assert.deepEqual(await used(true), ['careful']); assert.deepEqual(await used(true, true), ['careful']) // never quietly swapped for the quick one
+})

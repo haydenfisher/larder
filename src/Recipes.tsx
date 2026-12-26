@@ -12,6 +12,7 @@ import { Check, Dish, dishBg, go, Icon, Sheet, Stepper } from './ui.tsx'
 const FILTERS = ['All', 'Favourites', 'Top rated', 'Quick', 'Vegetarian']
 const BY_HAND = /^(cookbook scan|sample recipe)$/i
 let draft: Recipe | null = null // an import waiting to be checked
+let draftPages: string[] = [] // the framed photos it was read from
 let lastPhoto: File | null = null // the scanned page often shows the dish too
 
 export function Recipes() {
@@ -45,11 +46,11 @@ function AddRecipe({ close }: { close: () => void }) {
   const [way, setWay] = useState<'' | 'link' | 'paste' | 'scan' | 'book'>(''), [text, setText] = useState(''), [pages, setPages] = useState<string[]>([]), [todo, setTodo] = useState<File[]>([])
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [copied, setCopied] = useState(false), live = useRef(true)
   useEffect(() => { live.current = true; lastPhoto = null; return () => { live.current = false } }, [])
-  const open = (r: Omit<Recipe, 'id' | 'notes' | 'fav' | 'art'> | null) => { draft = r && { ...r, id: '', notes: '', fav: false, art: Math.floor(Math.random() * 8) }; close(); go('edit/new') }
+  const open = (r: Omit<Recipe, 'id' | 'notes' | 'fav' | 'art'> | null, from: string[] = []) => { draftPages = from; draft = r && { ...r, id: '', notes: '', fav: false, art: Math.floor(Math.random() * 8) }; close(); go('edit/new') }
   const fetchIt = async (kind: 'link' | 'scan', body: unknown) => {
     if (demo) return open(IMPORTS[kind])
     setBusy(true); setErr('')
-    try { const r = await importRecipe(kind, body); if (live.current) open(r) } catch (e) { if (live.current) { setErr((e as Error).message); setBusy(false) } }
+    try { const r = await importRecipe(kind, body); if (live.current) open(r, kind === 'scan' ? pages : []) } catch (e) { if (live.current) { setErr((e as Error).message); setBusy(false) } }
   }
   const back = () => { setWay(''); setErr(''); setText(''); setTodo([]) }
   return <Sheet title={{ '': 'Add a recipe', link: 'From a link', paste: 'Paste text', book: 'Recipe in a book', scan: todo.length ? 'Frame the recipe' : 'Scan a cookbook' }[way]} onClose={close}>
@@ -72,12 +73,12 @@ function AddRecipe({ close }: { close: () => void }) {
       <p className="hint">In the Claude app, attach a photo of the page with this request, then paste the answer above.</p>
       <button type="button" className="btn quiet wide" onClick={() => navigator.clipboard.writeText(CLAUDE_PROMPT).then(() => setCopied(true), () => setErr("Couldn't copy on this phone."))}>{copied ? 'Request copied' : 'Copy the request for Claude'}</button>
     </form>}
-    {way === 'scan' && todo.length > 0 && <Frame key={pages.length + '-' + todo.length} file={todo[0]} hint="Turn the photo until the words are upright, then drag the corners to fit just the recipe. Keep the page number in if it's close by." use={p => { lastPhoto ??= todo[0]; setPages([...pages, p]); setTodo(todo.slice(1)) }}
+    {way === 'scan' && todo.length > 0 && <Frame key={pages.length + '-' + todo.length} file={todo[0]} tight hint="Turn the photo until the words are upright, then drag the corners close around just the recipe. Small print is misread if the whole spread is left in. Include the page number." use={p => { lastPhoto ??= todo[0]; setPages([...pages, p]); setTodo(todo.slice(1)) }}
       skip={bad => { if (bad) setErr("That photo couldn't be opened. Try taking it again."); setTodo(todo.slice(1)) }} />}
     {way === 'scan' && !todo.length && <>
       <Pages pages={pages} set={setPages} busy={busy} add={f => { setErr(''); setTodo(f) }} />
       <p className="hint">{demo ? "In this preview a scan loads an example recipe. Your photo isn't sent anywhere." : `Up to 4 photos of one recipe. They are sent to ${scannedBy()} to be read, and the app does not keep them.`}</p>
-      <button className="btn wide" disabled={!pages.length || busy} onClick={() => fetchIt('scan', { images: pages.map(upload) })}>{busy ? 'Reading, up to a minute…' : 'Read recipe'}</button>
+      <button className="btn wide" disabled={!pages.length || busy} onClick={() => fetchIt('scan', { images: pages.map(upload) })}>{busy ? 'Reading, about ten seconds…' : 'Read recipe'}</button>
       {!pages.length && <button className="btn quiet wide" onClick={() => { close(); go('batch') }}>Scan several recipes</button>}
     </>}
     {err && <p className="err" role="alert">{err}</p>}
@@ -85,14 +86,16 @@ function AddRecipe({ close }: { close: () => void }) {
   </Sheet>
 }
 
+type Form = Recipe & { i: string; s: string; t: string }
 export function EditRecipe({ id }: { id: string }) {
   const { recipes, plan } = useStore()
   const [scan] = useState(() => { const s = batch.items.find(i => 'scan-' + i.id === id && i.recipe); if (s) lastPhoto = s.file ?? null; return s })
+  const [shots] = useState(() => scan ? scan.pages : id === 'new' ? draftPages : [])
   const waiting = scan ? batch.items.filter(i => i.state === 'ready' && i.id !== scan.id) : []
   const old = recipes.find(r => r.id === id), imported = !old && (scan || draft)
   const lost = id.startsWith('scan-') && !scan
   useEffect(() => { if (lost) location.replace('#/batch') }, [lost])
-  const [r, setR] = useState(() => {
+  const [r, setR] = useState((): Form => {
     const b: Recipe = old ?? (scan ? { ...scan.recipe!, id: '', notes: '', fav: false, art: Math.floor(Math.random() * 8) } : draft) ?? { id: '', title: '', serves: 2, mins: 30, tags: [], ings: [], steps: [], source: '', notes: '', fav: false, art: Math.floor(Math.random() * 8) }
     const from = bookOf(b) // books saved as a source move to their own box
     return { ...b, ...from, source: b.book === undefined && (from.book || BY_HAND.test(b.source)) ? '' : b.source, i: b.ings.join('\n'), s: b.steps.join('\n\n'), t: b.tags.join(', ') }
@@ -115,7 +118,8 @@ export function EditRecipe({ id }: { id: string }) {
     <nav className="bar"><button className="ico" aria-label="Back" onClick={() => { draft = lastPhoto = null; history.length > 1 ? history.back() : go('recipes') }}><Icon n="back" /></button><h1>{old ? 'Edit recipe' : imported ? 'Check the recipe' : 'New recipe'}</h1></nav>
     <form className="form" onSubmit={e => { e.preventDefault(); save() }}>
       {imported && <p className="demo">Check every amount against the original, then save. Small print can be misread.{waiting.length > 0 && ` ${waiting.length} more ready after this.`}</p>}
-      {scan && scan.pages.length > 0 && <details className="compare"><summary>Compare with the photo</summary>{scan.pages.map((p, k) => <img key={k} src={p} alt={`Page ${k + 1}`} />)}</details>}
+      {imported && shots.length > 0 && <details className="compare"><summary>Compare with the photo</summary>{shots.map((p, k) => <img key={k} src={p} alt={`Page ${k + 1}`} />)}</details>}
+      {imported && shots.length > 0 && <Reread pages={shots} r={r} up={up} />}
       <Drawing r={r} ings={r.i} saved={saved} up={up} />
       <label className="field">Name<input required value={r.title} onChange={e => up({ title: e.target.value })} /></label>
       <div className="named"><BookField value={r.book ?? ''} set={book => up({ book })} /><PageField value={r.page} set={page => up({ page })} /></div>
@@ -173,6 +177,26 @@ export function RecipePage({ id, servings }: { id: string; servings?: number }) 
         <b>{d === today() ? 'Today' : fromIso(d).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric' })}</b><span>{on.map(m => m.text ?? recipes.find(x => x.id === m.recipeId)?.title).join(', ') || 'Free'}</span></button>
     })}</div></Sheet>}
   </div>
+}
+
+/** A second look by the slower, more careful reader. The first reading, with any changes made to it, can be put back. */
+function Reread({ pages, r, up }: { pages: string[]; r: Form; up: (c: Partial<Form>) => void }) {
+  const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [before, setBefore] = useState<Partial<Form> | null>(null), now = useRef(r)
+  now.current = r
+  if (demo || scannedBy() === 'Claude') return null
+  const read = async () => {
+    setBusy(true); setErr('')
+    try {
+      const n = await importRecipe('scan', { images: pages.map(upload), careful: true }), { title, serves, mins, page, i, s, t } = now.current
+      setBefore({ title, serves, mins, page, i, s, t })
+      up({ title: n.title, serves: n.serves, mins: n.mins, page: n.page ?? page, i: n.ings.join('\n'), s: n.steps.join('\n\n'), t: n.tags.join(', ') })
+    } catch (e) { setErr((e as Error).message) }
+    setBusy(false)
+  }
+  return <div className="reread">{before ? <p role="status">Read again carefully. Still check it against the original.</p> : <p className="hint">If something looks wrong, a slower reader can try again. It uses as much of the day's allowance as four scans.</p>}
+    {before ? <button type="button" className="btn quiet wide" onClick={() => { up(before); setBefore(null) }}>Put the first reading back</button>
+      : <button type="button" className="btn quiet wide" disabled={busy} onClick={() => void read()}>{busy ? 'Reading carefully, up to a minute…' : 'Read again carefully'}</button>}
+    {err && <p className="err" role="alert">{err}</p>}</div>
 }
 
 /** The recipe's picture: drawn from a photo of the dish, or one of the standard ones. */

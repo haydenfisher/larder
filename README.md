@@ -16,14 +16,14 @@ npx wrangler secret put HOUSEHOLD_CODE      # 10+ characters; both phones sign i
 npx wrangler secret put ANTHROPIC_API_KEY   # optional: scan with Claude instead of the free readers
 ```
 
-Changing `HOUSEHOLD_CODE` signs every phone out. Photo scanning uses Cloudflare's free daily AI allowance, or Claude if a key is set, and stops at 40 a day.
+Changing `HOUSEHOLD_CODE` signs every phone out. Photo scanning uses Cloudflare's free daily AI allowance, or Claude if a key is set, and stops at 80 a day. A quick reader goes first. "Read again carefully" and kitchen photos use a slower one that counts as 4.
 
 ## Friends and family
 
 The household that signs in with `HOUSEHOLD_CODE` is the owner's. From Kitchen, the three dots, Friends and family, it can invite up to 20 others. A link works once, for 7 days, and gives that household its own code.
 
 - Each household is its own Durable Object with its own database, so nothing is shared between them. The owner's app shows friends' names only, but their data does sit in the owner's Cloudflare account.
-- Friends always use the free readers, never the owner's Claude key: 5 a day each and 10 between them, inside the overall 40.
+- Friends always use the free readers, never the owner's Claude key: 10 a day each and 30 between them, inside the overall 80.
 - The owner can make a new code for a household that lost theirs, or remove a household, which deletes its data for good.
 
 To run it locally, put `HOUSEHOLD_CODE=...` in `.dev.vars` (never committed), then `npm start`.

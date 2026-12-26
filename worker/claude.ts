@@ -55,14 +55,15 @@ function finish(out: unknown, source: string): Imported {
   return tidy({ ...r, source })
 }
 
-// In order of accuracy on real cookbook pages. Each scan costs about 5% and 1% of the free daily allowance.
+// On three real cookbook pages, cropped to the recipe, both got every amount right. The careful one also kept every word
+// of the method, but takes about 5% of the free daily allowance and up to a minute, against 1% and ten seconds.
 type Models = [string, object][]
-export const FREE_MODELS: Models = [['@cf/qwen/qwen3.8-27b', { reasoning_effort: 'low' }], ['@cf/mistralai/mistral-small-3.1-24b-instruct', {}]]
+const CAREFUL: Models[0] = ['@cf/qwen/qwen3.8-27b', { reasoning_effort: 'low' }], QUICK: Models[0] = ['@cf/mistralai/mistral-small-3.1-24b-instruct', {}]
 // Drawings need an eye for colour more than exact reading: this one takes seconds, not a minute.
-const DRAW_MODELS: Models = [['@cf/google/gemma-4-26b-a4b-it', { chat_template_kwargs: { enable_thinking: false } }], FREE_MODELS[0]]
+const DRAW_MODELS: Models = [['@cf/google/gemma-4-26b-a4b-it', { chat_template_kwargs: { enable_thinking: false } }], CAREFUL]
 
 /** Ask the free readers for JSON. `check` turns an answer into a result, or throws UNREADABLE to try the next reader. */
-async function askFree<T>(ai: Reader, system: string, schema: object, photos: Photo[], ask: string, check: (out: unknown) => T, models = FREE_MODELS): Promise<T> {
+async function askFree<T>(ai: Reader, system: string, schema: object, photos: Photo[], ask: string, check: (out: unknown) => T, models: Models): Promise<T> {
   let why = new ImportError(UNREADABLE)
   for (const [model, extra] of models) {
     try {
@@ -83,7 +84,7 @@ async function askFree<T>(ai: Reader, system: string, schema: object, photos: Ph
   throw why
 }
 /** Models on Cloudflare's own daily allowance, so no key is needed. */
-export const readFree = (ai: Reader, photos: Photo[], ask: string, source: string) => askFree(ai, SYSTEM, SCHEMA, photos, ask, out => finish(out, source))
+export const readFree = (ai: Reader, photos: Photo[], ask: string, source: string, careful = false) => askFree(ai, SYSTEM, SCHEMA, photos, ask, out => finish(out, source), careful ? [CAREFUL] : [QUICK, CAREFUL])
 
 const parse = (out: unknown) => {
   try { return (typeof out === 'string' ? JSON.parse(out.replace(/^\s*```(?:json)?|```\s*$/g, '')) : out) as Record<string, unknown> } catch { throw new ImportError(UNREADABLE) }
@@ -108,7 +109,7 @@ export const readKitchen = (ai: Reader, photos: Photo[]) => askFree(ai, KITCHEN,
     .slice(0, 120).map(i => ({ name: i.name.trim().slice(0, 60), place: ['Fridge', 'Freezer', 'Cupboard'].includes(i.place) ? i.place : 'Cupboard' }))
   if (!found.length) throw new ImportError('No food was found there. Try closer, with labels facing you.')
   return found
-})
+}, [CAREFUL, QUICK])
 
 const DRAW = `You turn a photo of a finished dish into a simple flat illustration seen from above: a plate or tray, one base colour, and scattered shapes on top.
 
