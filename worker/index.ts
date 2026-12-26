@@ -4,14 +4,30 @@ import { ImportError, readFree, readKitchen, readLook, readRecipe, type Photo, t
 import { fromHtml, pageText } from './recipe.ts'
 
 type Env = { HOUSEHOLD: DurableObjectNamespace<Household>; HOUSEHOLD_CODE?: string; ANTHROPIC_API_KEY?: string; SCAN_MODEL: string; AI: Ai; ASSETS: Fetcher }
-const YEAR = 31_536_000, IMPORTS_PER_DAY = 40, MAX_PAGE = 4_000_000, MAX_SCAN = 14_000_000
+// Friends' readings come out of the same free allowance, so they are capped to leave at least half for the owner's household.
+const IMPORTS_PER_DAY = 40, FRIEND_IMPORTS = 5, ALL_FRIENDS_IMPORTS = 10, MAX_FRIENDS = 20, INVITE_DAYS = 7
+const YEAR = 31_536_000, MAX_PAGE = 4_000_000, MAX_SCAN = 14_000_000
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
 const json = (body: unknown, status = 200, headers = {}) => Response.json(body, { status, headers: { 'cache-control': 'no-store', ...headers } })
 
+// Letters and numbers that can't be mistaken for each other: 32 of them, so every byte maps evenly.
+const random = (n: number) => [...crypto.getRandomValues(new Uint8Array(n))].map(b => 'abcdefghjkmnpqrstuvwxyz123456789'[b & 31]).join('')
+const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('')
+const digest = async (s: string) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))
+const plain = (code: string) => code.toLowerCase().replace(/[^a-z\d]/g, '')
+const label = (x: unknown) => typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, 40) : ''
+const FRIEND = /^[a-f\d]{16}$/
+const household = (env: Env, house: string) => env.HOUSEHOLD.get(env.HOUSEHOLD.idFromName(house === 'home' ? 'home' : 'friend:' + house))
+
 export default {
+  // Each household is its own object with its own database, connections and code. "home" is the owner's; it also
+  // keeps the list of friends' households, so signing in and joining always go there. The cookie only picks which
+  // household to ask: that household then checks the signature with its own code.
   fetch(req: Request, env: Env) {
-    // One household, one object: it holds the data, the live connections and the login.
-    return env.HOUSEHOLD.get(env.HOUSEHOLD.idFromName('home')).fetch(req)
+    const path = new URL(req.url).pathname, asked = /(?:^|;\s*)ts=([a-f\d]{16})\./.exec(req.headers.get('cookie') ?? '')?.[1]
+    const house = path === '/api/login' || path === '/api/join' ? 'home' : asked ?? 'home', to = new Request(req)
+    to.headers.set('x-house', house)
+    return household(env, house).fetch(to)
   },
 }
 
@@ -19,22 +35,37 @@ export class Household extends DurableObject<Env> {
   sql = this.ctx.storage.sql
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
+  }
+  /** Only the owner's household and invited ones get tables, so made-up cookies store nothing. */
+  open() {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS rec (c TEXT, id TEXT, v TEXT, seq INTEGER, n INTEGER, PRIMARY KEY (c, id));
       CREATE INDEX IF NOT EXISTS rec_seq ON rec (seq);
-      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER, at INTEGER);`)
-    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
+      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER, at INTEGER);
+      CREATE TABLE IF NOT EXISTS info (k TEXT PRIMARY KEY, v TEXT);
+      CREATE TABLE IF NOT EXISTS friends (id TEXT PRIMARY KEY, name TEXT, key TEXT UNIQUE, since INTEGER);
+      CREATE TABLE IF NOT EXISTS invites (id INTEGER PRIMARY KEY, name TEXT, key TEXT UNIQUE, until INTEGER, used INTEGER DEFAULT 0);`)
+  }
+  house = ''
+  info(k: string) {
+    if (!this.sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'info'").toArray().length) return ''
+    return this.sql.exec<{ v: string }>('SELECT v FROM info WHERE k = ?', k).toArray()[0]?.v ?? ''
   }
 
   async fetch(req: Request): Promise<Response> {
-    const url = new URL(req.url), path = url.pathname, code = this.env.HOUSEHOLD_CODE ?? ''
-    if (code.length < 10) return json({ error: 'Set HOUSEHOLD_CODE (10 or more characters) first.' }, 503)
+    const url = new URL(req.url), path = url.pathname, house = req.headers.get('x-house')!, home = house === 'home'
+    if (home && !this.house) this.open()
+    this.house = house
+    const code = home ? this.env.HOUSEHOLD_CODE ?? '' : this.info('code')
+    if (home && code.length < 10) return json({ error: 'Set HOUSEHOLD_CODE (10 or more characters) first.' }, 503)
     const socket = req.headers.get('upgrade') === 'websocket'
     // Only this site's own pages may change things or open a connection.
     if ((req.method !== 'GET' || socket) && req.headers.get('origin') !== url.origin) return json({ error: 'Wrong origin' }, 403)
     if (path === '/api/login' && req.method === 'POST') return this.login(req, code)
+    if (path === '/api/join' && req.method === 'POST') return this.join(req)
     if (path === '/api/logout' && req.method === 'POST') return json({ ok: true }, 200, { 'set-cookie': this.cookie('', 0) })
-    if (!await this.signedIn(req, code)) return json({ error: 'Sign in' }, 401)
-    if (path === '/api/me') return json({ ok: true, build: await this.build(url.origin), scan: true, reader: this.env.ANTHROPIC_API_KEY ? 'Claude' : 'Cloudflare' })
+    if (!code || !await this.signedIn(req, code)) return json({ error: 'Sign in' }, 401)
+    if (path === '/api/me') return json({ ok: true, house, build: await this.build(url.origin), scan: true, reader: home && this.env.ANTHROPIC_API_KEY ? 'Claude' : 'Cloudflare' })
     if (path === '/api/sync' && socket) {
       const pair = new WebSocketPair()
       this.ctx.acceptWebSocket(pair[1])
@@ -42,8 +73,10 @@ export class Household extends DurableObject<Env> {
     }
     if (path === '/api/import/link' && req.method === 'POST') return this.importing(() => this.link(req, url.host))
     if (path === '/api/import/scan' && req.method === 'POST') return this.importing(() => this.scan(req))
-    if (path === '/api/import/kitchen' && req.method === 'POST') return this.importing(async () => { const { photos } = await this.photos(req); return json({ items: await readKitchen(this.free(), photos) }) })
-    if (path === '/api/import/drawing' && req.method === 'POST') return this.importing(async () => { const { photos, title, ings } = await this.photos(req); return json({ look: await readLook(this.free(), photos[0], title, ings) }) })
+    if (path === '/api/import/kitchen' && req.method === 'POST') return this.importing(async () => { const { photos } = await this.photos(req); return json({ items: await readKitchen(await this.free(), photos) }) })
+    if (path === '/api/import/drawing' && req.method === 'POST') return this.importing(async () => { const { photos, title, ings } = await this.photos(req); return json({ look: await readLook(await this.free(), photos[0], title, ings) }) })
+    if (path === '/api/house') return json(home ? this.friends() : { name: this.info('name'), code })
+    if (home && path.startsWith('/api/friends/') && req.method === 'POST') return this.manage(path.slice(13), req, url.origin)
     return json({ error: 'Not found' }, 404)
   }
 
@@ -56,11 +89,13 @@ export class Household extends DurableObject<Env> {
   // ---- login: one shared code, remembered on each phone for a year ----
   cookie = (v: string, age: number) => `ts=${v}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${age}`
   key = (code: string) => crypto.subtle.importKey('raw', new TextEncoder().encode(code), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
-  async sign(code: string, msg: string) {
-    return [...new Uint8Array(await crypto.subtle.sign('HMAC', await this.key(code), new TextEncoder().encode(msg)))].map(b => b.toString(16).padStart(2, '0')).join('')
+  sign = async (code: string, msg: string) => hex(await crypto.subtle.sign('HMAC', await this.key(code), new TextEncoder().encode(msg)))
+  async session(code: string, house: string) {
+    const exp = String(Date.now() + YEAR * 1000)
+    return this.cookie(`${house === 'home' ? '' : house + '.'}${exp}.${await this.sign(code, 'session ' + exp)}`, YEAR)
   }
   async signedIn(req: Request, code: string) {
-    const [exp, sig] = (/(?:^|;\s*)ts=([^;]+)/.exec(req.headers.get('cookie') ?? '')?.[1] ?? '').split('.')
+    const [exp, sig] = (/(?:^|;\s*)ts=(?:[a-f\d]{16}\.)?([^;]+)/.exec(req.headers.get('cookie') ?? '')?.[1] ?? '').split('.')
     if (!exp || !/^[\da-f]{64}$/.test(sig ?? '') || !(+exp > Date.now())) return false
     return crypto.subtle.verify('HMAC', await this.key(code), Uint8Array.from(sig.match(/../g)!, h => parseInt(h, 16)), new TextEncoder().encode('session ' + exp))
   }
@@ -72,15 +107,92 @@ export class Household extends DurableObject<Env> {
     this.sql.exec('INSERT OR REPLACE INTO meta VALUES (?, ?, ?)', k, live ? row.v + 1 : 1, live ? row.at : now)
     return true
   }
+  /** Limits guesses from one place, and more loosely from everywhere. */
+  tries(req: Request) {
+    const k = 'login:' + (req.headers.get('cf-connecting-ip') ?? ''), ms = 15 * 60_000
+    this.sql.exec("DELETE FROM meta WHERE k LIKE 'login:%' AND at < ?", Date.now() - ms)
+    return this.allow(k, 10, ms) && this.allow('login', 30, ms) ? k : null
+  }
+  /** Only failures count towards the limits. */
+  worked(k: string) { this.sql.exec('DELETE FROM meta WHERE k = ?', k); this.sql.exec("UPDATE meta SET v = max(v - 1, 0) WHERE k = 'login'") }
   async login(req: Request, code: string) {
     const body = await req.json<{ code?: unknown }>().catch(() => null)
-    const given = typeof body?.code === 'string' ? body.code.trim().slice(0, 200) : ''
-    if (!this.allow('login', 10, 15 * 60_000)) return json({ error: 'Too many tries. Wait 15 minutes.' }, 429)
-    if (await this.sign(code, 'check ' + given) !== await this.sign(code, 'check ' + code)) return json({ error: "That code isn't right." }, 401)
-    this.sql.exec("DELETE FROM meta WHERE k = 'login'")
-    const exp = String(Date.now() + YEAR * 1000)
-    return json({ ok: true }, 200, { 'set-cookie': this.cookie(`${exp}.${await this.sign(code, 'session ' + exp)}`, YEAR) })
+    const given = typeof body?.code === 'string' ? body.code.trim().slice(0, 200) : '', k = this.tries(req)
+    if (!k) return json({ error: 'Too many tries. Wait 15 minutes.' }, 429)
+    let cookie = ''
+    if (await this.sign(code, 'check ' + given) === await this.sign(code, 'check ' + code)) cookie = await this.session(code, 'home')
+    else {
+      const f = this.sql.exec<{ id: string }>('SELECT id FROM friends WHERE key = ?', await digest(plain(given))).toArray()[0]
+      if (f) cookie = await household(this.env, f.id).enter(f.id)
+    }
+    if (!cookie) return json({ error: "That code isn't right." }, 401)
+    this.worked(k)
+    return json({ ok: true }, 200, { 'set-cookie': cookie })
   }
+
+  // ---- friends' households, looked after by the owner's. The owner's app sees their names, never their data ----
+  friends() {
+    return { friends: this.sql.exec('SELECT id, name, since FROM friends ORDER BY since').toArray(),
+      invites: this.sql.exec('SELECT id, name, until FROM invites WHERE used = 0 AND until > ? ORDER BY id', Date.now()).toArray() }
+  }
+  async manage(what: string, req: Request, origin: string) {
+    const { id, name } = await req.json<{ id?: unknown; name?: unknown }>().catch(() => ({ id: '', name: '' }))
+    if (what === 'invite') {
+      const who = label(name), now = Date.now()
+      if (!who) return json({ error: 'Say who the invite is for.' }, 422)
+      this.sql.exec('DELETE FROM invites WHERE used = 1 OR until <= ?', now)
+      if (this.sql.exec<{ n: number }>('SELECT (SELECT count(*) FROM friends) + (SELECT count(*) FROM invites) n').one().n >= MAX_FRIENDS) return json({ error: `There is room for ${MAX_FRIENDS} households, including open invites.` }, 422)
+      const token = random(20)
+      this.sql.exec('INSERT INTO invites (name, key, until) VALUES (?, ?, ?)', who, await digest(token), now + INVITE_DAYS * 864e5)
+      return json({ link: `${origin}/#/join/${token}`, days: INVITE_DAYS })
+    }
+    if (what === 'cancel') { this.sql.exec('DELETE FROM invites WHERE id = ? AND used = 0', Number(id) || 0); return json({ ok: true }) }
+    if (typeof id !== 'string' || !FRIEND.test(id) || !this.sql.exec('SELECT 1 FROM friends WHERE id = ?', id).toArray().length) return json({ error: 'That household is no longer here.' }, 404)
+    if (what === 'remove') {
+      await household(this.env, id).erase()
+      this.sql.exec('DELETE FROM friends WHERE id = ?', id)
+      return json({ ok: true })
+    }
+    if (what === 'code') {
+      const code = this.newCode()
+      await household(this.env, id).recode(code)
+      this.sql.exec('UPDATE friends SET key = ? WHERE id = ?', await digest(plain(code)), id)
+      return json({ code })
+    }
+    return json({ error: 'Not found' }, 404)
+  }
+  newCode = () => random(12).replace(/(.{4})(?=.)/g, '$1-')
+  async join(req: Request) {
+    const body = await req.json<{ token?: unknown; name?: unknown }>().catch(() => null), name = label(body?.name), k = this.tries(req)
+    if (!k) return json({ error: 'Too many tries. Wait 15 minutes.' }, 429)
+    if (!name) return json({ error: 'Give your household a name.' }, 422)
+    const key = await digest(typeof body?.token === 'string' ? body.token.slice(0, 100) : '')
+    // Marked as used before anything else, so one link can't make two households.
+    const invite = this.sql.exec<{ id: number }>('UPDATE invites SET used = 1 WHERE key = ? AND used = 0 AND until > ? RETURNING id', key, Date.now()).toArray()[0]
+    if (!invite) return json({ error: 'This invite has been used or has run out. Ask for a new one.' }, 410)
+    const id = hex(crypto.getRandomValues(new Uint8Array(8))), code = this.newCode()
+    try {
+      const cookie = await household(this.env, id).create(id, name, code)
+      this.sql.exec('INSERT INTO friends VALUES (?, ?, ?, ?)', id, name, await digest(plain(code)), Date.now())
+      this.worked(k)
+      return json({ name, code }, 200, { 'set-cookie': cookie })
+    } catch (e) {
+      console.error(e); this.sql.exec('UPDATE invites SET used = 0 WHERE id = ?', invite.id)
+      return json({ error: 'Something went wrong. Try again.' }, 500)
+    }
+  }
+  // Called by the owner's household on a friend's one. None of these can be reached from the web.
+  async create(id: string, name: string, code: string) {
+    this.open()
+    this.sql.exec("INSERT INTO info VALUES ('name', ?), ('code', ?)", name, code)
+    return this.session(code, id)
+  }
+  async enter(id: string) { const code = this.info('code'); return code ? this.session(code, id) : '' }
+  hangUp() { for (const ws of this.ctx.getWebSockets()) try { ws.close(1000) } catch { /* closing */ } }
+  async recode(code: string) { this.sql.exec("UPDATE info SET v = ? WHERE k = 'code'", code); this.hangUp() }
+  async erase() { this.hangUp(); await this.ctx.storage.deleteAll() }
+  /** Counts a friend's reading against everyone's allowance. */
+  async friendImport() { return this.allow('friends', ALL_FRIENDS_IMPORTS, 864e5) && this.allow('scan', IMPORTS_PER_DAY, 864e5) }
 
   // ---- syncing: the last change to a record wins; deletions are kept as empty records ----
   seq = () => this.sql.exec<{ s: number | null }>('SELECT max(seq) s FROM rec').one().s ?? 0
@@ -123,12 +235,15 @@ export class Household extends DurableObject<Env> {
       console.error(e); return json({ error: 'Something went wrong. Try again.' }, 500)
     }
   }
-  limit() { if (!this.allow('scan', IMPORTS_PER_DAY, 864e5)) throw new ImportError("That's the limit for today. Try again tomorrow.") }
-  free() { this.limit(); return this.env.AI as unknown as Reader }
-  /** Claude if there is a key, otherwise Cloudflare's free allowance. */
-  read(photos: Photo[], ask: string, source: string) {
-    if (!this.env.ANTHROPIC_API_KEY) return readFree(this.free(), photos, ask, source)
-    this.limit()
+  async limit() {
+    const home = this.house === 'home'
+    if (!this.allow('scan', home ? IMPORTS_PER_DAY : FRIEND_IMPORTS, 864e5) || !home && !await household(this.env, 'home').friendImport()) throw new ImportError("That's the limit for today. Try again tomorrow.")
+  }
+  async free() { await this.limit(); return this.env.AI as unknown as Reader }
+  /** Claude if the owner has a key, which only their own household spends. Otherwise Cloudflare's free allowance. */
+  async read(photos: Photo[], ask: string, source: string) {
+    if (!this.env.ANTHROPIC_API_KEY || this.house !== 'home') return readFree(await this.free(), photos, ask, source)
+    await this.limit()
     return readRecipe(this.env.ANTHROPIC_API_KEY, this.env.SCAN_MODEL, [...photos.map(p => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: p.type as typeof TYPES[number], data: p.data } })), { type: 'text', text: ask }], source)
   }
   async link(req: Request, self: string) {

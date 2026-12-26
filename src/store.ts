@@ -7,7 +7,7 @@ import { apply, COLLECTIONS, diff, enqueue, refill, validOps, type Op, type Queu
 
 // Changes show at once and are saved on the phone. In the shared app they also queue until the server confirms them.
 export const demo = __DEMO__
-const KEY = demo ? 'larder-v1' : 'two-spoons-v1', QUEUE = 'two-spoons-queue', SINCE = 'two-spoons-since-3'
+const KEY = demo ? 'larder-v1' : 'two-spoons-v1', QUEUE = 'two-spoons-queue', SINCE = 'two-spoons-since-3', HOUSE = 'two-spoons-house', BEFORE = 'two-spoons-before'
 const read = <T,>(k: string, or: () => T): T => { try { return JSON.parse(localStorage.getItem(k)!) ?? or() } catch { return or() } }
 const write = (k: string, v: unknown) => localStorage.setItem(k, JSON.stringify(v))
 const empty = (): State => ({ recipes: [], list: [], plan: [], stock: [], foods: [] })
@@ -19,6 +19,8 @@ const emit = () => subs.forEach(f => f())
 const sub = (f: () => void) => { subs.add(f); return () => { subs.delete(f) } }
 const save = () => write(KEY, state)
 save()
+// Another tab signed in to a different household, or signed out: start again from what it left.
+addEventListener('storage', e => { if (e.key === HOUSE && e.oldValue && e.newValue !== e.oldValue) location.reload() })
 addEventListener('storage', e => { if (e.key === KEY && e.newValue) { state = { ...empty(), ...JSON.parse(e.newValue) }; emit() } })
 
 export const get = () => state
@@ -43,7 +45,8 @@ export const addSamples = () => set({ recipes: [...state.recipes, ...RECIPES.fil
 
 // ---- connection to the shared household ----
 export type Net = 'starting' | 'login' | 'offline' | 'live' | 'setup'
-let net: Net = 'starting', scanner = 'Cloudflare'
+let net: Net = 'starting', scanner = 'Cloudflare', owner = localStorage.getItem('two-spoons-house') === 'home'
+export const isOwner = () => owner
 export const useNet = () => useSyncExternalStore(sub, () => net)
 export const scannedBy = () => scanner
 const setNet = (x: Net) => { if (net !== x) { net = x; emit() } }
@@ -59,7 +62,7 @@ function flush() {
 function receive(e: MessageEvent) {
   if (e.data === 'pong') { clearTimeout(pong); return }
   const m = JSON.parse(e.data) as { t: string; ops?: Op[]; ks?: string[]; seq?: number; fresh?: boolean }
-  if (m.fresh) { write('two-spoons-before', state); state = refill(empty(), [], queue()) } // keeps the replaced copy, just in case
+  if (m.fresh) { write(BEFORE, state); state = refill(empty(), [], queue()) } // keeps the replaced copy, just in case
   if (m.t === 'ops') {
     const mine = queue() // a record with an unsent change here keeps that change
     state = apply(state, m.ops!.filter(o => !mine.some(q => q.c === o.c && q.id === o.id))); save()
@@ -82,7 +85,11 @@ export async function connect() {
     if (r.status === 401) return setNet('login')
     if (r.status === 503) return setNet('setup')
     if (!r.ok) throw 0
-    const me = await r.json() as { reader?: string; build?: string }
+    const me = await r.json() as { reader?: string; build?: string; house?: string }
+    // Never mix households: what was saved here for another one is dropped before anything is sent. Phones from before there were several are the owner's.
+    const now = me.house ?? 'home', was = localStorage.getItem(HOUSE) ?? 'home'
+    if (now !== was) forget()
+    localStorage.setItem(HOUSE, now); owner = now === 'home'
     scanner = me.reader ?? scanner; newest = me.build ?? newest; update()
     const s = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/sync`)
     ready = false
@@ -123,13 +130,27 @@ export async function login(code: string): Promise<string | null> {
     setNet('starting'); void connect(); return null
   } catch { return "Couldn't connect. Check your signal and try again." }
 }
+/** Remove everything this phone holds for the household. */
+function forget() {
+  state = empty(); for (const k of [KEY, QUEUE, SINCE, HOUSE, BEFORE]) localStorage.removeItem(k)
+  hold.clear(); setMe('')
+}
 export async function logout() {
   try { await post('/api/logout', {}) } catch { return say("Couldn't sign out while offline") }
   const s = ws; ws = undefined; ready = false; s?.close(); clearTimeout(timer)
-  state = empty(); for (const k of [KEY, QUEUE, SINCE]) localStorage.removeItem(k)
-  hold.clear(); setMe('')
+  forget()
   setNet('login'); emit()
 }
+/** Ask the server about households. Errors are worded for showing. */
+export async function house<T>(path: string, body?: object): Promise<T> {
+  let r: Response
+  try { r = body ? await post('/api/' + path, body) : await fetch('/api/' + path, { signal: AbortSignal.timeout(15_000) }) } catch { throw new Error("Couldn't connect. Check your signal and try again.") }
+  const d = await r.json().catch(() => ({ error: 'Something went wrong. Try again.' }))
+  if (r.status === 401) setNet('login')
+  if (!r.ok) throw new Error(d.error)
+  return d
+}
+export const enter = () => { setNet('starting'); void connect() }
 async function ask<T>(kind: string, body: unknown): Promise<T> {
   let r: Response
   try { r = await post('/api/import/' + kind, body, 120_000) } catch { throw new Error("Couldn't connect. Check your signal and try again.") }

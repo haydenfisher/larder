@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { aisleFor, today, daysUntil, key, missing, parseIngredient, placeFor, PLACES, uid, type Level, type Stock } from './lib.ts'
 import { keepUntil } from './meals.ts'
-import { addItems, addSamples, backupFile, demo, logout, reset, restore, say, set, setLevels, unsent, useNet, useStore } from './store.ts'
+import { addItems, addSamples, backupFile, demo, isOwner, logout, reset, restore, say, set, setLevels, unsent, useNet, useStore } from './store.ts'
 import { StockUp } from './StockUp.tsx'
 import { Icon, Pick, Sheet } from './ui.tsx'
 
@@ -36,6 +36,7 @@ export function Kitchen() {
     {menu && <Sheet title={demo ? 'Preview options' : 'Two Spoons'} onClose={() => setMenu(false)}>{demo
       ? <><p>This preview keeps its data in this browser only.</p><div className="acts"><button className="btn" onClick={() => { reset(); setMenu(false) }}>Restore samples</button><button className="btn quiet danger" onClick={() => { reset(true); setMenu(false) }}>Start empty</button></div></>
       : <><p>{net === 'live' && !unsent() ? 'Everything is shared.' : unsent() ? `${unsent()} ${unsent() === 1 ? 'change is' : 'changes are'} waiting to be shared.` : 'Offline. Showing what was last saved here.'}</p>
+        <a className="btn quiet wide" href="#/household">{isOwner() ? 'Friends and family' : 'Your household code'}</a>
         <div className="acts"><button className="btn quiet" onClick={() => { addSamples(); setMenu(false) }}>Add sample recipes</button><button className="btn quiet danger" disabled={unsent() > 0} onClick={() => { void logout(); setMenu(false) }}>Sign out</button></div></>}<Backup done={() => setMenu(false)} /></Sheet>}
   </>
 }

@@ -1,6 +1,6 @@
 # Two Spoons
 
-A shared shopping list, recipe, meal plan and kitchen app for one household.
+A shared shopping list, recipe, meal plan and kitchen app for your household, with separate ones for friends and family.
 
 There are two builds:
 
@@ -18,6 +18,14 @@ npx wrangler secret put ANTHROPIC_API_KEY   # optional: scan with Claude instead
 
 Changing `HOUSEHOLD_CODE` signs every phone out. Photo scanning uses Cloudflare's free daily AI allowance, or Claude if a key is set, and stops at 40 a day.
 
+## Friends and family
+
+The household that signs in with `HOUSEHOLD_CODE` is the owner's. From Kitchen, the three dots, Friends and family, it can invite up to 20 others. A link works once, for 7 days, and gives that household its own code.
+
+- Each household is its own Durable Object with its own database, so nothing is shared between them. The owner's app shows friends' names only, but their data does sit in the owner's Cloudflare account.
+- Friends always use the free readers, never the owner's Claude key: 5 a day each and 10 between them, inside the overall 40.
+- The owner can make a new code for a household that lost theirs, or remove a household, which deletes its data for good.
+
 To run it locally, put `HOUSEHOLD_CODE=...` in `.dev.vars` (never committed), then `npm start`.
 
 ## Bring recipes from AnyList
@@ -32,4 +40,4 @@ It asks for your AnyList login, sends it only to anylist.com, and saves `anylist
 
 - `src/lib.ts` shopping, recipe and date logic; `src/sync.ts` record-level changes; `src/store.ts` saving and syncing
 - `worker/` login, storage, live updates and recipe import
-- `npm test` runs every test without network or keys
+- `npm test` runs every test without keys. `worker/households.test.ts` starts the real Worker locally to check households stay apart
